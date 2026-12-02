@@ -49,14 +49,38 @@ export function removeWhiteBackground({data,width,height}:ImageData){
    if(index>=width)visitOpening(index-width);
    if(index<size-width)visitOpening(index+width);
   }
-  const minSpan=Math.max(5,Math.round(Math.min(width,height)*.005));
-  if(count>=Math.max(40,size*.00006)&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
+  const minSpan=Math.max(4,Math.round(Math.min(width,height)*.0025));
+  if(count>=Math.max(24,size*.000022)&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
    for(let i=0;i<count;i++)background[queue[i]]=1;
   }
  }
  softenWhiteFringe(data,width,height,background);
  removeBrightSpecks(data,width,height,checked);
  removeSeparatedCaptions(data,width,height,queue,checked);
+ antialiasCutout(data,width,height,checked);
+}
+
+function antialiasCutout(data:Uint8ClampedArray,width:number,height:number,coverage:Uint8Array){
+ for(let i=0;i<coverage.length;i++)coverage[i]=data[i*4+3];
+ for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+  const index=y*width+x,offset=index*4,alpha=coverage[index];
+  if(alpha===coverage[index-1]&&alpha===coverage[index+1]&&
+     alpha===coverage[index-width]&&alpha===coverage[index+width]&&
+     alpha===coverage[index-width-1]&&alpha===coverage[index-width+1]&&
+     alpha===coverage[index+width-1]&&alpha===coverage[index+width+1])continue;
+  let sum=0,red=0,green=0,blue=0;
+  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+   const neighbor=index+dy*width+dx,weight=(2-Math.abs(dx))*(2-Math.abs(dy))*coverage[neighbor];
+   sum+=weight;
+   red+=weight*data[neighbor*4];green+=weight*data[neighbor*4+1];blue+=weight*data[neighbor*4+2];
+  }
+  if(!alpha&&sum>=256){
+   // Transparent input pixels retain the white matte in their RGB channels.
+   // Extend nearby product colors into the new, partially covered pixel.
+   data[offset]=red/sum;data[offset+1]=green/sum;data[offset+2]=blue/sum;
+  }
+  data[offset+3]=sum>=256?Math.round(sum/16):0;
+ }
 }
 
 function removeBrightSpecks(data:Uint8ClampedArray,width:number,height:number,solid:Uint8Array){
