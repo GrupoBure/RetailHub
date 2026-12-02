@@ -7,7 +7,7 @@ export function removeWhiteBackground({data,width,height}:ImageData){
   if(background[index])return;
   const offset=index*4;
   const r=data[offset],g=data[offset+1],b=data[offset+2];
-  if(data[offset+3]===0||(Math.min(r,g,b)>=237&&Math.max(r,g,b)-Math.min(r,g,b)<=12)){
+  if(data[offset+3]===0||(Math.min(r,g,b)>=251&&Math.max(r,g,b)-Math.min(r,g,b)<=5)){
    background[index]=1;
    queue[end++]=index;
   }
@@ -28,16 +28,15 @@ export function removeWhiteBackground({data,width,height}:ImageData){
  // Keep small light regions such as lettering, labels and reflections.
  const checked=new Uint8Array(size);
  for(let seed=0;seed<size;seed++){
-  let count=0,white=0,minX=width,maxX=0,minY=height,maxY=0;
+  let count=0,minX=width,maxX=0,minY=height,maxY=0;
   function visitOpening(index:number){
    if(checked[index]||background[index])return;
    checked[index]=1;
    const offset=index*4;
    const low=Math.min(data[offset],data[offset+1],data[offset+2]);
    const high=Math.max(data[offset],data[offset+1],data[offset+2]);
-   if(!data[offset+3]||low<237||high-low>12)return;
+   if(!data[offset+3]||low<251||high-low>5)return;
    queue[count++]=index;
-   if(low>=250&&high-low<=5)white++;
    const x=index%width,y=Math.floor(index/width);
    minX=Math.min(minX,x);maxX=Math.max(maxX,x);
    minY=Math.min(minY,y);maxY=Math.max(maxY,y);
@@ -51,25 +50,12 @@ export function removeWhiteBackground({data,width,height}:ImageData){
    if(index<size-width)visitOpening(index+width);
   }
   const minSpan=Math.max(4,Math.round(Math.min(width,height)*.009));
-  if(count>=Math.max(30,size*.00028)&&white/count>=.82&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
+  if(count>=Math.max(30,size*.00028)&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
    for(let i=0;i<count;i++)background[queue[i]]=1;
   }
  }
- for(let index=0;index<size;index++){
-  const offset=index*4;
-  if(background[index]){data[offset+3]=0;continue;}
-  const x=index%width;
-  if(!((x>0&&background[index-1])||(x<width-1&&background[index+1])||
-     (index>=width&&background[index-width])||(index<size-width&&background[index+width])))continue;
-  const r=data[offset],g=data[offset+1],b=data[offset+2];
-  const darkest=Math.min(r,g,b);
-  if(data[offset+3]!==255||darkest<195||Math.max(r,g,b)-darkest>16)continue;
-  // Reduce the white fringe on light, neutral edge pixels.
-  const alpha=(238-darkest)/43;
-  if(alpha<=0||alpha>=1)continue;
-  for(let c=0;c<3;c++)data[offset+c]=255-(255-data[offset+c])/alpha;
-  data[offset+3]=Math.round(255*alpha);
- }
+ // Leave bright product highlights and their original opacity intact.
+ for(let index=0;index<size;index++)if(background[index])data[index*4+3]=0;
  removeSeparatedCaptions(data,width,height,queue,checked);
 }
 
