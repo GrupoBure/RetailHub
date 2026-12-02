@@ -1,0 +1,13 @@
+.truper-images{padding:clamp(16px,3vw,32px)}
+.truper-images-form{display:grid;grid-template-columns:minmax(145px,190px) minmax(210px,1fr) auto;gap:14px;align-items:end}
+.truper-images-form label{min-width:0}
+.truper-images-form input{width:100%}
+.truper-images-form button{white-space:nowrap}
+.truper-images h2{margin:24px 0 12px}
+.truper-images-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-bottom:18px}
+.truper-images-results figure{margin:0;min-width:0}
+.truper-images-results figcaption{font-weight:700;margin-bottom:8px}
+.truper-image-preview{display:grid;place-items:center;background:#fff;border:1px solid #dbe3e9;border-radius:8px;overflow:hidden;aspect-ratio:4/3}
+.truper-image-preview img{display:block;max-width:100%;width:100%;height:100%;object-fit:contain}
+.truper-image-transparent{background:repeating-conic-gradient(#e3e8ec 0% 25%,#fff 0% 50%) 0 0/20px 20px}
+@media(max-width:720px){.truper-images-form,.truper-images-results{grid-template-columns:minmax(0,1fr)}}
