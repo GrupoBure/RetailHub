@@ -488,6 +488,16 @@ function canManageGraphics(user:any){return user.app_metadata?.role==='admin'||u
 function requireGraphicManager(user:any){if(!canManageGraphics(user))throw new PortalError(403,'No tienes permiso para administrar gráficos.');}
 function graphicAccess(user:any){return canManageGraphics(user)||(user.app_metadata?.graphics_access??String(env.RH_GRAPHICS_READERS||'').split(',').some(id=>id.trim()===user.id))===true;}
 function graphicFile(e:any){return e?.['.tag']==='file'&&typeof e.name==='string'&&graphicExt.test(e.name)&&typeof e.path_lower==='string'&&e.path_lower.startsWith(graphicRoot().toLowerCase()+'/')&&!e.path_lower.split('/').includes('guías de impresión');}
+function graphicFolder(e:any){return e.path_display.slice(graphicRoot().length+1).split('/').slice(0,-1).join('/');}
+function graphicFolderKeys(folder:string){
+ const parts=folder.split('/');
+ return parts.map((_,i)=>'folder:'+parts.slice(0,i+1).join('/'));
+}
+async function recordGraphicMetadata(operation:'upload'|'edit'|'download',keys:string[]){
+ return await supa('/rest/v1/rpc/rh_record_graphic_metadata',{
+  method:'POST',body:JSON.stringify({p_keys:[...new Set(keys)],p_operation:operation})
+ });
+}
 async function graphicFolderSnapshot(folder:unknown){
  if(typeof folder!=='string'||!folder||folder.length>1000||folder.split('/').some(part=>!part||part==='.'||part==='..'||part.toLowerCase()==='guías de impresión'||/[\\\u0000-\u001f]/.test(part)))throw new PortalError(400,'Carpeta no válida.');
  const path=graphicRoot()+'/'+folder,meta=await dbx('files/get_metadata',{path});
@@ -589,9 +599,11 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
    // Archive the complete folder atomically; never delete the source if archiving fails.
    const moved=await dbx('files/move_v2',{from_path:snapshot.meta.id,to_path:target,autorename:false,allow_shared_folder:false,allow_ownership_transfer:false});
    if(moved.metadata?.id!==snapshot.meta.id||moved.metadata?.path_lower!==target.toLowerCase())throw new PortalError(502,'No se pudo confirmar el resguardo. Actualiza el catálogo y revisa RespaldoGraficos antes de reintentar.');
+   await recordGraphicMetadata('edit',graphicFolderKeys(t.folder));
    return json({ok:true,folder:t.folder,files:snapshot.files,backup_path:moved.metadata.path_display});
   }
   await dbx('files/delete_v2',{path:snapshot.meta.id});
+  await recordGraphicMetadata('edit',graphicFolderKeys(t.folder));
   return json({ok:true,folder:t.folder,files:snapshot.files,backup_path:null});
  }
  if(r.method==='PATCH'&&p.length===2&&p[1]==='group'){
@@ -599,13 +611,18 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   const {group,label,id}=await bodyJSON(r,4096);
   if(typeof group!=='string'||group.length>1024)throw new PortalError(400,'Familia no válida.');
   if(id!==undefined){
-   if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id)||!graphicFile(await dbx('files/get_metadata',{path:id})))throw new PortalError(404,'Gráfico no disponible.');
+   const file=typeof id==='string'&&/^id:[A-Za-z0-9_-]+$/.test(id)?await dbx('files/get_metadata',{path:id}):null;
+   if(!graphicFile(file))throw new PortalError(404,'Gráfico no disponible.');
    const assignments=JSON.parse(await setting('graphics:assignments')||'{}');
-   await setting('graphics:assignments',JSON.stringify({...assignments,[id]:group}));return json({group});
+   const folder=graphicFolder(file);
+   await setting('graphics:assignments',JSON.stringify({...assignments,[id]:group}));
+   await recordGraphicMetadata('edit',[id,...graphicFolderKeys(folder),'folder:'+(assignments[id]??folder),'folder:'+group]);
+   return json({group});
   }
   if(typeof label!=='string'||!label.trim()||label.length>100)throw new PortalError(400,'Escribe un nombre de familia válido.');
   const names=JSON.parse(await setting('graphics:groups')||'{}');
   await setting('graphics:groups',JSON.stringify({...names,[group]:label.trim()}));
+  await recordGraphicMetadata('edit',['folder:'+group]);
   return json({label:label.trim()});
  }
  if(r.method==='DELETE'&&p.length===2){
@@ -613,7 +630,10 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   if(!/^id:[A-Za-z0-9_-]+$/.test(id))throw new PortalError(404,'Gráfico no disponible.');
   const file=await dbx('files/get_metadata',{path:id});if(!graphicFile(file))throw new PortalError(404,'Gráfico no disponible.');
   if(b.confirm_filename!==file.name||typeof b.revision!=='string'||b.revision!==file.rev)throw new PortalError(409,'El gráfico cambió. Actualiza antes de eliminarlo.');
-  await dbx('files/delete_v2',{path:file.id,parent_rev:file.rev});return json({ok:true});
+  const assignments=JSON.parse(await setting('graphics:assignments')||'{}'),folder=graphicFolder(file);
+  await dbx('files/delete_v2',{path:file.id,parent_rev:file.rev});
+  await recordGraphicMetadata('edit',[...graphicFolderKeys(folder),'folder:'+(assignments[id]??folder)]);
+  return json({ok:true});
  }
  if(p[1]==='upload'&&r.method==='POST'){
   requireGraphicManager(user);
@@ -648,7 +668,9 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
    const parentPath=String(t.path).slice(0,String(t.path).lastIndexOf('/'));const parent=await dbx('files/get_metadata',{path:parentPath});if(parent['.tag']!=='folder'||parent.path_lower!==parentPath.toLowerCase())throw new PortalError(409,'La carpeta cambió durante la subida.');
    if(t.replaceId){const current=await dbx('files/get_metadata',{path:t.replaceId});if(!graphicFile(current)||current.rev!==t.replaceRevision||current.path_lower!==String(t.path).toLowerCase())throw new PortalError(409,'Otro usuario modificó el gráfico. Actualiza antes de reemplazarlo.');}
    const response=await content('files/upload_session/finish',{cursor:{session_id:t.sid,offset},commit:{path:t.path,mode:t.replaceRevision?{'.tag':'update',update:t.replaceRevision}:'add',autorename:false,mute:false,strict_conflict:true}},bytes),file=await response.json();
-   return json({graphic:{id:file.id,name:file.name,folder:t.folder,group:t.folder,size:file.size,revision:file.rev}});
+   const rows=await recordGraphicMetadata(t.replaceRevision?'edit':'upload',[file.id,...graphicFolderKeys(t.folder)]);
+   const history=rows.find((row:any)=>row.key===file.id);
+   return json({graphic:{id:file.id,name:file.name,folder:t.folder,group:t.folder,size:file.size,revision:file.rev,uploadedAt:history?.uploaded_at,editedAt:history?.edited_at,modifiedAt:file.server_modified,downloads:history?.downloads??0}});
   }
   throw new PortalError(404,'Operación de subida no válida.');
  }
@@ -665,10 +687,20 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   const previous=overrides[id];
   const spec:[string,string,number,number,(number|null)?,string?]=[name.trim(),material.trim(),width,height,quantity===undefined?(previous?.[4]??null):quantity,notes===undefined?(previous?.[5]||''):notes.trim()];
   await setting('graphics:specs',JSON.stringify({...overrides,[id]:spec}));
-  return json({spec});
+  const rows=await recordGraphicMetadata('edit',[id,...graphicFolderKeys(graphicFolder(e))]);
+  return json({spec,editedAt:rows.find((row:any)=>row.key===id)?.edited_at});
  }
  if(r.method==='GET'&&p.length===1){
   const graphics=[],folders:string[]=[];
+  const history=new Map<string,any>(),folderDates:Record<string,string>=Object.create(null);
+  for(let offset=0;;offset+=500){
+   const rows=await supa('/rest/v1/rh_graphic_metadata?select=key,uploaded_at,edited_at,downloads&order=key.asc&limit=500&offset='+offset);
+   for(const row of rows){
+    if(row.key.startsWith('folder:'))folderDates[row.key.slice(7)]=row.edited_at;
+    else history.set(row.key,row);
+   }
+   if(rows.length<500)break;
+  }
   const [labels,assignments]=await Promise.all([setting('graphics:groups'),setting('graphics:assignments')]).then(v=>v.map(x=>JSON.parse(x||'{}')));
   let l=await dbx('files/list_folder',{path:graphicRoot(),recursive:true,limit:500});
   for(;;){
@@ -676,12 +708,19 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
    for(const e of l.entries.filter(graphicFile)){
     const folder=e.path_display.slice(graphicRoot().length+1).split('/').slice(0,-1).join('/');
     const spec=overrides[e.id]||graphicSpecs[e.name.toLowerCase()]||Object.entries(graphicSpecs).find(([k])=>folder.toLowerCase().startsWith(k.toLowerCase()))?.[1];
-    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,group:assignments[e.id]??folder});
+    const stamp=history.get(e.id);
+    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads:stamp?.downloads??0});
    }
    if(!l.has_more)break;
    l=await dbx('files/list_folder/continue',{cursor:l.cursor});
   }
-  return json({graphics,labels,folders});
+  return json({graphics,labels,folders,folderDates});
+ }
+ if(r.method==='POST'&&p.length===2&&p[1]==='download'){
+  const {id}=await bodyJSON(r,2048);
+  if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id)||!graphicFile(await dbx('files/get_metadata',{path:id})))throw new PortalError(404,'Gráfico no disponible.');
+  const [row]=await recordGraphicMetadata('download',[id]);
+  return json({downloads:row.downloads});
  }
  if(r.method==='POST'&&p.length===2&&p[1]==='original'){
   const {id}=await bodyJSON(r,2048);
