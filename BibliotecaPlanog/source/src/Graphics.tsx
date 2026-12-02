@@ -89,7 +89,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   setLink(null);setFileError('');
   const c=new AbortController();let url='';
   dialog.current?.showModal();
-  ref.current('graphics/original',{method:'POST',body:JSON.stringify({id:selected.id}),signal:c.signal}).then((blob:Blob)=>{
+  ref.current('graphics/original',{method:'POST',body:JSON.stringify({id:selected.id,revision:selected.revision}),signal:c.signal}).then((blob:Blob)=>{
    if(c.signal.aborted)return;
    const mime=/\.pdf$/i.test(selected.name)?'application/pdf':/\.png$/i.test(selected.name)?'image/png':/\.jpe?g$/i.test(selected.name)?'image/jpeg':'application/octet-stream';
    url=URL.createObjectURL(blob.slice(0,blob.size,mime));setLink({url,download:url});
@@ -149,10 +149,10 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
    setAssetMessage(result.backup_path?'Carpeta retirada del catálogo y resguardada en Dropbox: '+result.backup_path:'Carpeta eliminada de Dropbox y del portal sin respaldo.');await refreshGraphics();
   }catch(e){setAssetError((e as Error).message);}finally{setAssetBusy(false);}
  }
- async function countDownload(id:string){
+ async function countDownload({id,revision}:Graphic){
   try{
-   const {downloads}=await api('graphics/download',{method:'POST',body:JSON.stringify({id})});
-   const update=(g:Graphic)=>g.id===id?{...g,downloads:Math.max(g.downloads??0,downloads)}:g;
+   const {downloads}=await api('graphics/download',{method:'POST',body:JSON.stringify({id,revision})});
+   const update=(g:Graphic)=>g.id===id&&g.revision===revision?{...g,downloads:Math.max(g.downloads??0,downloads)}:g;
    setItems(items=>items.map(update));setSelected(item=>item&&update(item));
   }catch{
    setDownloadNotice('El archivo se descargó, pero no se pudo registrar en el contador.');
@@ -166,9 +166,9 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   try{const root=await picker.call(window,{mode:'readwrite'});const destination=await root.getDirectoryHandle('Retail Hub - '+(label||'Gráficos').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[. ]+$/,'')+' '+new Date().toISOString().replace(/[:.]/g,'-'),{create:true});
    for(const x of files){
     setBatch('Descargando '+(done+1)+' de '+files.length+'…');
-    const blob=await api('graphics/original',{method:'POST',body:JSON.stringify({id:x.id})});
+    const blob=await api('graphics/original',{method:'POST',body:JSON.stringify({id:x.id,revision:x.revision})});
     let dir=destination;for(const segment of x.folder.split('/').filter(Boolean))dir=await dir.getDirectoryHandle(segment,{create:true});
-    const file=await dir.getFileHandle(x.name,{create:true});const stream=await file.createWritable();try{await stream.write(blob);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}done++;await countDownload(x.id);
+    const file=await dir.getFileHandle(x.name,{create:true});const stream=await file.createWritable();try{await stream.write(blob);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}done++;await countDownload(x);
    }
    setBatch(done+' originales descargados.');
   }catch(e){setBatch((e as Error).name==='AbortError'&&!done?'Descarga cancelada.':done+' de '+files.length+' descargados. '+(e as Error).message);}finally{setBatchBusy(false);}
@@ -251,7 +251,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  <dt>Subido</dt><dd>{selected.uploadedAt?graphicDate.format(new Date(selected.uploadedAt)):'Sin fecha registrada'}</dd>
  <dt>Última actualización</dt><dd>{latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)?graphicDate.format(new Date(latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)!)):'Sin fecha registrada'}</dd></dl>
  {downloadNotice&&<p role="status">{downloadNotice}</p>}
- {link&&<a className="primary" href={link.download} download={selected.name} onClick={()=>{setDownloadNotice('');void countDownload(selected.id);}} rel="noreferrer"><Download size={17}/> Descargar original</a>}</section>
+ {link&&<a className="primary" href={link.download} download={selected.name} onClick={()=>{setDownloadNotice('');void countDownload(selected);}} rel="noreferrer"><Download size={17}/> Descargar original</a>}</section>
  </div></article>}</dialog>
  </section>;
 }
