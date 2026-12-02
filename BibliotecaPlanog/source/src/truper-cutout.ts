@@ -49,13 +49,37 @@ export function removeWhiteBackground({data,width,height}:ImageData){
    if(index>=width)visitOpening(index-width);
    if(index<size-width)visitOpening(index+width);
   }
-  const minSpan=Math.max(4,Math.round(Math.min(width,height)*.009));
-  if(count>=Math.max(30,size*.00028)&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
+  const minSpan=Math.max(5,Math.round(Math.min(width,height)*.005));
+  if(count>=Math.max(40,size*.00006)&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
    for(let i=0;i<count;i++)background[queue[i]]=1;
   }
  }
  softenWhiteFringe(data,width,height,background);
+ removeBrightSpecks(data,width,height,checked);
  removeSeparatedCaptions(data,width,height,queue,checked);
+}
+
+function removeBrightSpecks(data:Uint8ClampedArray,width:number,height:number,solid:Uint8Array){
+ solid.fill(0);
+ // Find covered 3 × 3 neighborhoods before changing any edge pixels.
+ for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+  const center=y*width+x;
+  let covered=true;
+  for(let dy=-1;dy<=1&&covered;dy++)for(let dx=-1;dx<=1;dx++){
+   if(data[(center+dy*width+dx)*4+3]<158){covered=false;break;}
+  }
+  if(covered)solid[center]=1;
+ }
+ for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+  const index=y*width+x,offset=index*4;
+  const low=Math.min(data[offset],data[offset+1],data[offset+2]);
+  if(!data[offset+3]||low<208||Math.max(data[offset],data[offset+1],data[offset+2])-low>15)continue;
+  let attached=false;
+  for(let dy=-1;dy<=1&&!attached;dy++)for(let dx=-1;dx<=1;dx++){
+   if(solid[index+dy*width+dx]){attached=true;break;}
+  }
+  if(!attached)data[offset+3]=0;
+ }
 }
 
 function softenWhiteFringe(data:Uint8ClampedArray,width:number,height:number,background:Uint8Array){
