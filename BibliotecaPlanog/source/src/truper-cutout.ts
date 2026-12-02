@@ -21,7 +21,40 @@ export function removeWhiteBackground({data,width,height}:ImageData){
   if(index>=width)visit(index-width);
   if(index<size-width)visit(index+width);
  }
- if(end===0||end===size)throw Error('No se pudo separar el fondo claro de esta foto. Revisa la imagen original.');
+ if(end===size)throw Error('No se encontró un producto en la foto.');
+ if(end===0&&!data.some((value,index)=>index%4===3&&value===0))throw Error('No se pudo separar el fondo claro de esta foto. Revisa la imagen original.');
+
+ // Enclosed openings have the same nearly flat white as the outer background.
+ // Keep small light regions such as lettering, labels and reflections.
+ const checked=new Uint8Array(size);
+ for(let seed=0;seed<size;seed++){
+  let count=0,white=0,minX=width,maxX=0,minY=height,maxY=0;
+  function visitOpening(index:number){
+   if(checked[index]||background[index])return;
+   checked[index]=1;
+   const offset=index*4;
+   const low=Math.min(data[offset],data[offset+1],data[offset+2]);
+   const high=Math.max(data[offset],data[offset+1],data[offset+2]);
+   if(!data[offset+3]||low<237||high-low>12)return;
+   queue[count++]=index;
+   if(low>=250&&high-low<=5)white++;
+   const x=index%width,y=Math.floor(index/width);
+   minX=Math.min(minX,x);maxX=Math.max(maxX,x);
+   minY=Math.min(minY,y);maxY=Math.max(maxY,y);
+  }
+  visitOpening(seed);
+  for(let start=0;start<count;start++){
+   const index=queue[start],x=index%width;
+   if(x>0)visitOpening(index-1);
+   if(x<width-1)visitOpening(index+1);
+   if(index>=width)visitOpening(index-width);
+   if(index<size-width)visitOpening(index+width);
+  }
+  const minSpan=Math.max(4,Math.round(Math.min(width,height)*.009));
+  if(count>=Math.max(30,size*.00028)&&white/count>=.82&&maxX-minX>=minSpan&&maxY-minY>=minSpan){
+   for(let i=0;i<count;i++)background[queue[i]]=1;
+  }
+ }
  for(let index=0;index<size;index++){
   const offset=index*4;
   if(background[index]){data[offset+3]=0;continue;}
@@ -37,6 +70,47 @@ export function removeWhiteBackground({data,width,height}:ImageData){
   for(let c=0;c<3;c++)data[offset+c]=255-(255-data[offset+c])/alpha;
   data[offset+3]=Math.round(255*alpha);
  }
+ removeSeparatedCaptions(data,width,height,queue,checked);
+}
+
+function removeSeparatedCaptions(data:Uint8ClampedArray,width:number,height:number,queue:Uint32Array,checked:Uint8Array){
+ checked.fill(0);
+ const size=width*height;
+ let largest=0,productTop=0,productBottom=0;
+ for(let seed=0;seed<size;seed++){
+  let count=0,top=height,bottom=0;
+  function visit(index:number){
+   if(checked[index]||data[index*4+3]<128)return;
+   checked[index]=1;queue[count++]=index;
+   const y=Math.floor(index/width);
+   top=Math.min(top,y);bottom=Math.max(bottom,y);
+  }
+  visit(seed);
+  for(let start=0;start<count;start++){
+   const index=queue[start],x=index%width;
+   if(x>0)visit(index-1);
+   if(x<width-1)visit(index+1);
+   if(index>=width)visit(index-width);
+   if(index<size-width)visit(index+width);
+  }
+  if(count>largest){largest=count;productTop=top;productBottom=bottom;}
+ }
+ if(largest<size*.04)return;
+ // Only trim isolated bands in the top/bottom margins, across a clear gap.
+ const gap=Math.ceil(height*.012);
+ const occupied=(y:number)=>{
+  for(let x=0;x<width;x++)if(data[(y*width+x)*4+3]>=32)return true;
+  return false;
+ };
+ let top=productTop,bottom=productBottom;
+ while(top>0&&occupied(top-1))top--;
+ while(bottom<height-1&&occupied(bottom+1))bottom++;
+ if(top>=gap&&top<=height*.28&&Array.from({length:gap},(_,i)=>top-1-i).every(y=>!occupied(y))){
+  data.fill(0,0,(top-gap)*width*4);
+ }
+ if(bottom+gap<height&&bottom>=height*.72&&Array.from({length:gap},(_,i)=>bottom+1+i).every(y=>!occupied(y))){
+  data.fill(0,(bottom+gap+1)*width*4);
+ }
 }
 
 export async function truperCutout(source:string){
@@ -51,10 +125,8 @@ export async function truperCutout(source:string){
  if(!context)throw Error('El navegador no pudo preparar la imagen.');
  context.drawImage(image,0,0);
  const pixels=context.getImageData(0,0,width,height);
- if(!pixels.data.some((value,index)=>index%4===3&&value===0)){
-  removeWhiteBackground(pixels);
-  context.putImageData(pixels,0,0);
- }
+ removeWhiteBackground(pixels);
+ context.putImageData(pixels,0,0);
  const png=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('No se pudo guardar el PNG.')),'image/png'));
  return {png,width,height};
 }
