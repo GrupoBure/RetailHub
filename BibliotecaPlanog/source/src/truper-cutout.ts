@@ -54,9 +54,39 @@ export function removeWhiteBackground({data,width,height}:ImageData){
    for(let i=0;i<count;i++)background[queue[i]]=1;
   }
  }
- // Leave bright product highlights and their original opacity intact.
- for(let index=0;index<size;index++)if(background[index])data[index*4+3]=0;
+ softenWhiteFringe(data,width,height,background);
  removeSeparatedCaptions(data,width,height,queue,checked);
+}
+
+function softenWhiteFringe(data:Uint8ClampedArray,width:number,height:number,background:Uint8Array){
+ for(let index=0;index<background.length;index++){
+  const offset=index*4;
+  if(background[index]){data[offset+3]=0;continue;}
+  if(data[offset+3]!==255)continue;
+  const light=Math.min(data[offset],data[offset+1],data[offset+2]);
+  if(light<232||Math.max(data[offset],data[offset+1],data[offset+2])-light>10)continue;
+  const x=index%width,y=Math.floor(index/width);
+  let adjacent=false,foreground=255;
+  for(let dy=-2;dy<=2;dy++){
+   const row=y+dy;
+   if(row<0||row>=height)continue;
+   for(let dx=-2;dx<=2;dx++){
+    const col=x+dx;
+    if(col<0||col>=width)continue;
+    const nearby=row*width+col;
+    if(background[nearby])adjacent=true;
+    else if(data[nearby*4+3]===255) foreground=Math.min(foreground,data[nearby*4],data[nearby*4+1],data[nearby*4+2]);
+   }
+  }
+  if(!adjacent||foreground>=light-12)continue;
+  // Recover partial coverage from a pixel blended with the original white matte.
+  const alpha=Math.max(0,(252-light)/(252-foreground));
+  if(alpha<.08){data[offset+3]=0;continue;}
+  for(let channel=0;channel<3;channel++){
+   data[offset+channel]=255-(255-data[offset+channel])/alpha;
+  }
+  data[offset+3]=Math.round(255*alpha);
+ }
 }
 
 function removeSeparatedCaptions(data:Uint8ClampedArray,width:number,height:number,queue:Uint32Array,checked:Uint8Array){
