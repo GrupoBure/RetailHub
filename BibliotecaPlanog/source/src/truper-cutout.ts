@@ -55,31 +55,75 @@ export function removeWhiteBackground({data,width,height}:ImageData){
   }
  }
  softenWhiteFringe(data,width,height,background);
+ removeColorMatte(data,width,height,background);
  removeBrightSpecks(data,width,height,checked);
  removeSeparatedCaptions(data,width,height,queue,checked);
- antialiasCutout(data,width,height,checked);
+ refineSilhouette(data,width,height,checked);
 }
 
-function antialiasCutout(data:Uint8ClampedArray,width:number,height:number,coverage:Uint8Array){
+function removeColorMatte(data:Uint8ClampedArray,width:number,height:number,background:Uint8Array){
+ for(let y=5;y<height-5;y++)for(let x=5;x<width-5;x++){
+  const index=y*width+x,offset=index*4;
+  const r=255-data[offset],g=255-data[offset+1],b=255-data[offset+2];
+  if(data[offset+3]!==255||Math.max(r,g,b)-Math.min(r,g,b)<10)continue;
+  if(!background[index-1]&&!background[index+1]&&!background[index-width]&&!background[index+width]&&
+     !background[index-2]&&!background[index+2]&&!background[index-2*width]&&!background[index+2*width])continue;
+  let bestScore=Infinity,bestAlpha=1;
+  for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){
+   const distance=dx*dx+dy*dy;
+   if(distance<4||distance>13)continue;
+   const j=index+dy*width+dx,k=j*4;
+   if(data[k+3]!==255||background[j-1]||background[j+1]||
+      background[j-width]||background[j+width]||background[j-2]||
+      background[j+2]||background[j-2*width]||background[j+2*width])continue;
+   const fr=255-data[k],fg=255-data[k+1],fb=255-data[k+2];
+   if(Math.max(fr,fg,fb)-Math.min(fr,fg,fb)<35)continue;
+   const alpha=(r*fr+g*fg+b*fb)/(fr*fr+fg*fg+fb*fb);
+   if(alpha<.06||alpha>1.07)continue;
+   const error=Math.hypot(r-alpha*fr,g-alpha*fg,b-alpha*fb);
+   const score=error+distance*.22;
+   if(error<10&&score<bestScore){bestScore=score;bestAlpha=alpha;}
+  }
+  if(bestAlpha>=.91)continue;
+  data[offset]=255-r/bestAlpha;
+  data[offset+1]=255-g/bestAlpha;
+  data[offset+2]=255-b/bestAlpha;
+  data[offset+3]=Math.round(255*bestAlpha);
+ }
+}
+
+function refineSilhouette(data:Uint8ClampedArray,width:number,height:number,coverage:Uint8Array){
  for(let i=0;i<coverage.length;i++)coverage[i]=data[i*4+3];
- for(let y=1;y<height-1;y++)for(let x=1;x<width-1;x++){
+ const weights=[1,4,6,4,1];
+ // Smooth the contour at source resolution and keep the covered interior untouched.
+ for(let y=2;y<height-2;y++)for(let x=2;x<width-2;x++){
   const index=y*width+x,offset=index*4,alpha=coverage[index];
   if(alpha===coverage[index-1]&&alpha===coverage[index+1]&&
      alpha===coverage[index-width]&&alpha===coverage[index+width]&&
      alpha===coverage[index-width-1]&&alpha===coverage[index-width+1]&&
      alpha===coverage[index+width-1]&&alpha===coverage[index+width+1])continue;
-  let sum=0,red=0,green=0,blue=0;
-  for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-   const neighbor=index+dy*width+dx,weight=(2-Math.abs(dx))*(2-Math.abs(dy))*coverage[neighbor];
-   sum+=weight;
-   red+=weight*data[neighbor*4];green+=weight*data[neighbor*4+1];blue+=weight*data[neighbor*4+2];
+  let sum=0,red=0,green=0,blue=0,colorWeight=0;
+  for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+   const neighbor=index+dy*width+dx,k=neighbor*4;
+   const weight=weights[dx+2]*weights[dy+2];
+   sum+=weight*coverage[neighbor];
+   if(coverage[neighbor]!==255||coverage[neighbor-1]!==255||
+      coverage[neighbor+1]!==255||coverage[neighbor-width]!==255||
+      coverage[neighbor+width]!==255)continue;
+   colorWeight+=weight;
+   red+=weight*data[k];green+=weight*data[k+1];blue+=weight*data[k+2];
   }
-  if(!alpha&&sum>=256){
-   // Transparent input pixels retain the white matte in their RGB channels.
-   // Extend nearby product colors into the new, partially covered pixel.
-   data[offset]=red/sum;data[offset+1]=green/sum;data[offset+2]=blue/sum;
+  // Center the transition on the detected edge so no uniform contraction is needed.
+  const smooth=Math.max(0,Math.min(255,(sum/256-127.5)*1.3+127.5));
+  if(smooth<8){data[offset+3]=0;continue;}
+  if(!colorWeight&&!alpha)continue;
+  if(colorWeight){
+   const mix=alpha===255?1-smooth/255:1;
+   data[offset]+=mix*(red/colorWeight-data[offset]);
+   data[offset+1]+=mix*(green/colorWeight-data[offset+1]);
+   data[offset+2]+=mix*(blue/colorWeight-data[offset+2]);
   }
-  data[offset+3]=sum>=256?Math.round(sum/16):0;
+  data[offset+3]=Math.round(smooth);
  }
 }
 
