@@ -34,9 +34,10 @@ globalThis.fetch=async (url,init)=>{
   return ['id:graphic','id:planogram'].includes(args.path)||files.has(args.path)?ok({link:direct,metadata:{rev}}):ok({error_summary:'path/not_found/'},409);
  }
  if(pathname==='/2/files/get_thumbnail_v2'){
-  assert.equal(args.resource.path,'id:graphic');
+  assert.equal(args.resource.path,location+name);
+  assert.equal(new Headers(init.headers).has('Content-Type'),false);
   assert.equal(args.size['.tag'],'w256h256');
-  return new Response('mock jpg',{headers:{'Dropbox-API-Result':JSON.stringify({file_metadata:{rev}})}});
+  return new Response('mock jpg',{headers:{'Dropbox-API-Result':JSON.stringify({file_metadata:{id:'id:graphic',rev}})}});
  }
  if(pathname==='/2/files/upload'){
   assert.match(args.path,/^\/Retail Hub\/_vistas_previas\/[a-f0-9]{64}\.jpg$/i);

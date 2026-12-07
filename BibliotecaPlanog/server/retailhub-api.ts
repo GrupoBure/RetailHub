@@ -587,17 +587,24 @@ async function graphicPreview(file:any,detail:boolean){
  const revision=String(file.rev);
  const target=directory+'/'+await digest(JSON.stringify([file.id,revision,size]))+'.jpg';
  try{return await dropboxDelivery(target);}catch(e){if(!(e instanceof DropboxNotFound))throw e;}
- const thumb=await content('files/get_thumbnail_v2',{resource:{'.tag':'path',path:file.id},format:{'.tag':'jpeg'},size:{'.tag':size},mode:{'.tag':'fit'}});
+ const args={resource:{'.tag':'path',path:file.path_display||file.path_lower},format:{'.tag':'jpeg'},size:{'.tag':size}};
+ const thumb=await fetch('https://content.dropboxapi.com/2/files/get_thumbnail_v2',{
+  method:'POST',headers:{Authorization:'Bearer '+await dbxToken(),'Dropbox-API-Arg':headerJSON(args)}
+ });
+ if(!thumb.ok){
+  const issue=await thumb.json().catch(()=>null);
+  console.warn('Dropbox thumbnail',thumb.status,issue?.error_summary?.split('/').slice(0,3).join('/'));
+  throw new PortalError(thumb.status===429?429:502,'Dropbox no pudo generar la miniatura ('+thumb.status+').');
+ }
  const result=JSON.parse(thumb.headers.get('Dropbox-API-Result')||'null');
- if(result?.file_metadata?.rev!==revision){await thumb.body?.cancel();throw new PortalError(409,'El gráfico cambió. Actualiza la página e intenta de nuevo.');}
+ if(result?.file_metadata?.id!==file.id||result.file_metadata.rev!==revision){await thumb.body?.cancel();throw new PortalError(409,'El gráfico cambió. Actualiza la página e intenta de nuevo.');}
  const bytes=await thumb.arrayBuffer();
- const options={path:target,mode:{'.tag':'overwrite'},mute:true};
- try{await content('files/upload',options,bytes);}catch(e){
-  if(!(e instanceof PortalError)||e.status!==502)throw e;
+ try{await dbx('files/get_metadata',{path:directory});}catch(e){
+  if(!(e instanceof DropboxNotFound))throw e;
   try{await dbx('files/create_folder_v2',{path:directory,autorename:false});}
   catch(createError){if(!(createError instanceof PortalError)||createError.status!==409)throw createError;}
-  await content('files/upload',options,bytes);
  }
+ await content('files/upload',{path:target,mode:{'.tag':'overwrite'},mute:true},bytes);
  return await dropboxDelivery(target);
 }
 async function graphicsRoutes(r:Request,p:string[],user:any){
