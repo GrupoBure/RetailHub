@@ -1,3 +1,4 @@
+import {fetchDropboxFile} from './dropboxDelivery';
 import {startDocumentWatch,announceDocumentChange} from './document-watch';
 import {useEffect,useRef,useState} from 'react';
 import {Upload,ScanLine,Search,PackageCheck,MapPin,ArrowRight,RefreshCw,ExternalLink,ImageOff,LoaderCircle,CheckCircle2,AlertTriangle,FolderOpen} from 'lucide-react';
@@ -48,8 +49,8 @@ export default function Receiving({api,admin,visible,stores,store,onStore,previe
    const doc=docs[0];
    if(admin&&!doc.published){setPhase('Activando la base para los usuarios autorizados de esta tienda…');await apiRef.current('documents/'+doc.id,{method:'PATCH',body:JSON.stringify({published:true}),signal});doc.published=true;}
    if(cached.current?.store===store.id&&cached.current.document.id===doc.id&&cached.current.document.modified_at===doc.modified_at&&cached.current.document.revision===doc.revision){if(active){setIndex(cached.current.index);setDocument(doc);if(retained)setMatch(findReceivingProduct(cached.current.index,retained));setPhase('');}return;}
-   setPhase('Descargando la base privada desde Dropbox…');const link=await apiRef.current('documents/'+doc.id+'/link',{method:'POST',signal});if(typeof link.url!=='string')throw Error('No se pudo abrir la base de recepción.');
-   const response=await fetch(link.url,{signal});if(!response.ok)throw Error('No se pudo descargar la base. Pulsa Actualizar base para intentar de nuevo.');const length=Number(response.headers.get('content-length'));if(length>20000000)throw Error('La base supera 20 MB.');
+   setPhase('Descargando la base privada desde Dropbox…');const link=await apiRef.current('documents/'+doc.id+'/delivery',{method:'POST',signal});if(typeof link.url!=='string')throw Error('No se pudo abrir la base de recepción.');
+   const response=await fetchDropboxFile(link.url,signal);if(!response.ok)throw Error('No se pudo descargar la base. Pulsa Actualizar base para intentar de nuevo.');const length=Number(response.headers.get('content-length'));if(length>20000000)throw Error('La base supera 20 MB.');
    const buffer=await response.arrayBuffer();signal.throwIfAborted();const data=await readBase(buffer,signal,s=>{if(active)setPhase(s);});
    cached.current={store:store.id,document:doc,index:data};if(active){setDocument(doc);setIndex(data);if(retained)setMatch(findReceivingProduct(data,retained));setPhase('');}
   }catch(e){if(active&&!signal.aborted){setError((e as Error).message);setPhase('');}}})();

@@ -71,10 +71,8 @@ function LabelingDownloads({api,admin}:{api:(path:string,init?:RequestInit)=>Pro
  async function download(file:LabelFile){
   setDownloading(file.id);setError('');
   try{
-   const blob:Blob=await api('etiquetado/'+encodeURIComponent(file.id));
-   const url=URL.createObjectURL(blob),link=document.createElement('a');
-   link.href=url;link.download=file.path.split('/').at(-1)||'archivo';
-   link.click();window.setTimeout(()=>URL.revokeObjectURL(url),30000);
+   const {url}=await api('etiquetado/'+encodeURIComponent(file.id)+'?delivery=1',{method:'GET'});
+   saveDropboxFile(await (await fetchDropboxFile(url)).blob(),file.path.split('/').at(-1)||'archivo');
   }catch(e){setError((e as Error).message);}
   finally{setDownloading('');}
  }

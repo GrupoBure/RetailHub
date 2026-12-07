@@ -1,3 +1,4 @@
+import {fetchDropboxFile} from './dropboxDelivery';
 import {useEffect,useRef,useState} from 'react';
 import {Box,Search,Plus,Upload,Save,ChevronLeft,ChevronRight} from 'lucide-react';
 type Card={code:string;name:string;details:string;pdf:string;images:string[];readers?:string[];revision?:string};
@@ -8,15 +9,16 @@ function Preview({api,code,asset,label}:{api:(path:string,init?:RequestInit)=>Pr
  useEffect(()=>{let active=true,objectUrl='';const controller=new AbortController();
  setUrl('');setError('');
  (async()=>{try{
- const r=await apiRef.current('accessories/'+encodeURIComponent(code)+'/archivo/'+encodeURIComponent(asset),{signal:controller.signal});
- const blob=await (await fetch(r.dataUrl,{signal:controller.signal})).blob();
+ const r=await apiRef.current('accessories/'+encodeURIComponent(code)+'/archivo/'+encodeURIComponent(asset)+'?delivery=1',{signal:controller.signal});
+ if(!asset.endsWith('.pdf')){if(active)setUrl(r.url);return;}
+ const blob=await (await fetchDropboxFile(r.url,controller.signal)).blob();
  if(active){objectUrl=URL.createObjectURL(blob);setUrl(objectUrl);}
  }catch(e){if(active)setError((e as Error).message||'Archivo no disponible.');}})();
  return()=>{active=false;controller.abort();if(objectUrl)URL.revokeObjectURL(objectUrl);};
  },[code,asset,attempt]);
  if(error)return <div role="alert"><p>{error}</p><button className="secondary" onClick={()=>retry(a=>a+1)}>Reintentar</button></div>;
  if(!url)return <p role="status">Cargando {label.toLowerCase()}…</p>;
- return asset.endsWith('.pdf')?<><iframe src={url} title={label} style={{width:'100%',height:'min(72vh,850px)',minHeight:360,border:'1px solid #d8e4e7',borderRadius:8}}/><div className="ex-actions"><a className="secondary" href={url} target="_blank" rel="noreferrer">Abrir PDF en otra pestaña</a><a className="secondary" href={url} download={code+'.pdf'}>Descargar plano</a></div></>:<img src={url} alt={label} style={{display:'block',maxWidth:'100%',maxHeight:'60vh',objectFit:'contain',margin:'auto'}}/>;
+ return asset.endsWith('.pdf')?<><iframe src={url} title={label} style={{width:'100%',height:'min(72vh,850px)',minHeight:360,border:'1px solid #d8e4e7',borderRadius:8}}/><div className="ex-actions"><a className="secondary" href={url} target="_blank" rel="noreferrer">Abrir PDF en otra pestaña</a><a className="secondary" href={url} download={code+'.pdf'}>Descargar plano</a></div></>:<img src={url} referrerPolicy="no-referrer" alt={label} style={{display:'block',maxWidth:'100%',maxHeight:'60vh',objectFit:'contain',margin:'auto'}}/>;
 }
 export default function Accessories({api,admin,available,visible}:{api:(path:string,init?:RequestInit)=>Promise<any>;admin:boolean;available:boolean;visible:boolean}){
  const [query,setQuery]=useState(''),[card,setCard]=useState<Card|null>(null),[draft,setDraft]=useState<Card|null>(null),[users,setUsers]=useState<Person[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[photo,setPhoto]=useState(0);

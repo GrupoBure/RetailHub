@@ -855,6 +855,7 @@ async function labelingRoutes(r:Request,p:string[],user:any){
   return json({ok:true});
  }
  if(r.method!=='GET')throw new PortalError(404,'Ruta no disponible.');
+ if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(id,file.rev)});
  const upstream=await content('files/download',{path:file.path_lower});
  return new Response(upstream.body,{headers:{...cors,'Content-Type':'application/octet-stream','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
 }
@@ -999,6 +1000,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  if(p.length!==4||p[2]!=='archivo'||!accessoryAsset(asset)||![data.pdf,...data.images].includes(asset))throw new PortalError(404,'Archivo no disponible.');
  const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});
  if(f['.tag']!=='file'||f.path_lower!==(root+'/imagenes/'+asset).toLowerCase()||f.size>10000000)throw new PortalError(404,'Archivo no disponible.');
+ if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(f.id,f.rev)});
  const bytes=await bounded(await content('files/download',{path:f.id}),10000000);let binary='';
  for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
  const mime=asset.endsWith('.pdf')?'application/pdf':asset.endsWith('.jpg')?'image/jpeg':asset.endsWith('.png')?'image/png':'image/webp';
@@ -1033,7 +1035,8 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
  if(p.length===4&&p[2]==='assets'&&method==='GET'){
   if(!exhibitAssetName(p[3])||!exhibitAssets(rec.data).includes(p[3]))throw new PortalError(404,'Imagen no disponible.');
   const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+p[3]});if(f['.tag']!=='file'||f.size>10000000||String(f.path_lower)!==(root+'/imagenes/'+p[3]).toLowerCase())throw new PortalError(404,'Imagen no disponible.');
-  const bytes=await bounded(await content('files/download',{path:f.id}),10000000);const mime=p[3].endsWith('.jpg')?'image/jpeg':p[3].endsWith('.png')?'image/png':'image/webp';return json({dataUrl:rasterDataURL(bytes,mime)});
+  if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(f.id,f.rev)});
+ const bytes=await bounded(await content('files/download',{path:f.id}),10000000);const mime=p[3].endsWith('.jpg')?'image/jpeg':p[3].endsWith('.png')?'image/png':'image/webp';return json({dataUrl:rasterDataURL(bytes,mime)});
  }
  if(p.length===2&&(method==='PATCH'||method==='DELETE')){
   if(method==='DELETE'||!canEdit)membership(user,true);const b=await bodyJSON(r,800000);if(b.revision!==rec.revision)throw new PortalError(409,'El exhibidor cambió. Vuelve a abrirlo antes de guardar.');
@@ -1095,6 +1098,7 @@ async function mountingRoutes(r:Request,p:string[],user:any){
  const rec=await mountRead(root,p[1]);
  if(p.length===2&&method==='GET')return json({record:rec});
  if(p.length===3&&p[2]==='image'&&method==='GET'){
+  if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(root+'/archivos/'+rec.data.image)});
   const bytes=await bounded(await content('files/download',{path:root+'/archivos/'+rec.data.image}),10000000);const ext=rec.data.image.split('.').at(-1);return json({dataUrl:rasterDataURL(bytes,'image/'+(ext==='jpg'?'jpeg':ext))});
  }
  if(p.length===3&&p[2]==='original'&&method==='GET'){const asset=rec.data.original||rec.data.image;const link=await dbx('files/get_temporary_link',{path:root+'/archivos/'+asset});return json({url:link.link});}
@@ -1209,6 +1213,7 @@ async function handleRequest(r:Request){
  await supa('/rest/v1/rh_stores?id=eq.'+store.id,{method:'PATCH',body:JSON.stringify({enabled:false,updated_at:new Date().toISOString()})});
  return json({ok:true});}
  if(p[0]==='quote-files'){
+ if(p.length===3&&p[2]==='delivery'&&method==='POST'){const file=await quoteFileFor(p[1],user);return json({url:await dropboxDelivery(file.dropbox_id,file.revision),filename:file.filename});}
  if(p.length===3&&p[2]==='link'&&method==='POST'){await quoteFileFor(p[1],user);const token=crypto.randomUUID()+crypto.randomUUID();await transient('file:'+await digest(token),{qfile:p[1],uid:user.id,expires:Date.now()+900000});return json({url:endpoint(r)+'/quote-files/'+p[1]+'/file?ticket='+token});}
  membership(user,true);
  if(route==='quote-files/start'&&method==='POST'){
