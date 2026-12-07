@@ -1,6 +1,8 @@
+import {fetchDropboxFile,saveDropboxFile} from './dropboxDelivery';
 import GraphicThumbnail from './GraphicThumbnail';
 import GraphicDeliveries from './GraphicDeliveries';
-import GraphicPdfPreview from './GraphicPdfPreview';
+import {lazy,Suspense} from 'react';
+const GraphicPdfPreview=lazy(()=>import('./GraphicPdfPreview'));
 import {useEffect,useRef,useState} from 'react';
 import {Upload,Trash2,RefreshCw,Download,Image,Search,X,LayoutGrid,List} from 'lucide-react';
 type Graphic={id:string;name:string;folder:string;group?:string;size:number;revision?:string;spec?:GraphicSpec;uploadedAt?:string;editedAt?:string;modifiedAt?:string;downloads?:number};
@@ -89,20 +91,23 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  }
  const ref=useRef(api);ref.current=api;
  const dialog=useRef<HTMLDialogElement>(null);
- const [items,setItems]=useState<Graphic[]>([]),[query,setQuery]=useState(''),[folder,setFolder]=useState(''),[selected,setSelected]=useState<Graphic|null>(null),[link,setLink]=useState<{url:string;download:string}|null>(null),[error,setError]=useState(''),[fileError,setFileError]=useState(''),[loading,setLoading]=useState(true);
+ const [items,setItems]=useState<Graphic[]>([]),[query,setQuery]=useState(''),[folder,setFolder]=useState(''),[selected,setSelected]=useState<Graphic|null>(null),[link,setLink]=useState<{url:string}|null>(null),[error,setError]=useState(''),[fileError,setFileError]=useState(''),[loading,setLoading]=useState(true);
  useEffect(()=>{const c=new AbortController();ref.current('graphics',{signal:c.signal}).then(d=>{if(!c.signal.aborted){setItems(d.graphics.map(catalogGraphic));setLabels(d.labels||{});setRealFolders(d.folders||[]);setFolderDates(d.folderDates||{});}}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[]);
+ const [pdfPreview,setPdfPreview]=useState(false);
  useEffect(()=>{
   if(!selected)return;
   setLink(null);setFileError('');
-  const c=new AbortController();let url='';
+  const c=new AbortController();
   dialog.current?.showModal();
-  ref.current('graphics/original',{method:'POST',body:JSON.stringify({id:selected.id,revision:selected.revision}),signal:c.signal}).then((blob:Blob)=>{
-   if(c.signal.aborted)return;
-   const mime=/\.pdf$/i.test(selected.name)?'application/pdf':/\.png$/i.test(selected.name)?'image/png':/\.jpe?g$/i.test(selected.name)?'image/jpeg':'application/octet-stream';
-   url=URL.createObjectURL(blob.slice(0,blob.size,mime));setLink({url,download:url});
-  }).catch(e=>{if(!c.signal.aborted)setFileError(e.message);});
-  return()=>{c.abort();if(url)URL.revokeObjectURL(url);};
- },[selected?.id,selected?.revision]);
+  const isImage=/\.(jpe?g|png)$/i.test(selected.name);
+  if(isImage||pdfPreview&&/\.pdf$/i.test(selected.name)){
+   ref.current(isImage?'graphics/preview':'graphics/delivery',{
+    method:'POST',body:JSON.stringify({id:selected.id,revision:selected.revision,detail:true}),signal:c.signal
+   }).then(({url})=>{if(!c.signal.aborted)setLink({url:url||''});})
+     .catch(e=>{if(!c.signal.aborted)setFileError(e.message);});
+  }
+  return()=>c.abort();
+ },[selected?.id,selected?.revision,pdfPreview]);
  const [draftReverse,setDraftReverse]=useState(''),[draftDouble,setDraftDouble]=useState(false),[uploadDouble,setUploadDouble]=useState(false);
  function startEdit(g:Graphic,forceDouble=false){
   setEditError('');
@@ -165,6 +170,20 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
    setDownloadNotice('El archivo se descargó, pero no se pudo registrar en el contador.');
   }
  }
+ async function originalResponse(x:Graphic){
+  const {url}=await api('graphics/delivery',{method:'POST',body:JSON.stringify({id:x.id,revision:x.revision})});
+  return fetchDropboxFile(url);
+ }
+ const [downloading,setDownloading]=useState(false);
+ async function downloadOriginal(x:Graphic){
+  if(downloading)return;
+  setDownloadNotice('');setDownloading(true);
+  try{
+   saveDropboxFile(await (await originalResponse(x)).blob(),x.name);
+   await countDownload(x);
+  }catch(e){setDownloadNotice((e as Error).message);}
+  finally{setDownloading(false);}
+ }
  const [downloadNotice,setDownloadNotice]=useState('');
  async function downloadGraphics(files:Graphic[],label?:string){
   if(batchBusy||!files.length)return;
@@ -173,9 +192,10 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   try{const root=await picker.call(window,{mode:'readwrite'});const destination=await root.getDirectoryHandle('Retail Hub - '+(label||'Gráficos').replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[. ]+$/,'')+' '+new Date().toISOString().replace(/[:.]/g,'-'),{create:true});
    for(const x of files){
     setBatch('Descargando '+(done+1)+' de '+files.length+'…');
-    const blob=await api('graphics/original',{method:'POST',body:JSON.stringify({id:x.id,revision:x.revision})});
+    const response=await originalResponse(x);
+    if(!response.body)throw Error('Dropbox no devolvió el archivo.');
     let dir=destination;for(const segment of x.folder.split('/').filter(Boolean))dir=await dir.getDirectoryHandle(segment,{create:true});
-    const file=await dir.getFileHandle(x.name,{create:true});const stream=await file.createWritable();try{await stream.write(blob);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}done++;await countDownload(x);
+    const file=await dir.getFileHandle(x.name,{create:true});const stream=await file.createWritable();await response.body.pipeTo(stream);done++;await countDownload(x);
    }
    setBatch(done+' originales descargados.');
   }catch(e){setBatch((e as Error).name==='AbortError'&&!done?'Descarga cancelada.':done+' de '+files.length+' descargados. '+(e as Error).message);}finally{setBatchBusy(false);}
@@ -222,7 +242,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   return (folderSort==='newest'?-1:1)*(Date.parse(first)-Date.parse(second));
  });
  function measureLabel(x:Graphic){return hasDimensions(x.spec)?`${x.spec![2]} × ${x.spec![3]} cm`:'Sin medidas indicadas';}
- function open(x:Graphic){setLink(null);setFileError('');setDraft(null);setPendingDelete(false);setAssetError('');setEditError('');setSelected(x);}
+ function open(x:Graphic){setPdfPreview(false);setLink(null);setFileError('');setDraft(null);setPendingDelete(false);setAssetError('');setEditError('');setSelected(x);}
  function specs(x:Graphic){return x.spec?<><strong>{hasDimensions(x.spec)?`${x.spec[2]} × ${x.spec[3]} cm`:'Medidas no indicadas en el Excel'}</strong><span> · {x.spec[1].replace(/(\d)\s*ml\b/gi,'$1 mm')}</span></>:<span>Especificaciones por confirmar</span>;}
  return <section className="ex-workspace"><div className="ex-top"><label><Search size={16}/> Buscar gráfico<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nombre, código o familia"/></label><label>Familia<select value={folder} onChange={e=>setFolder(e.target.value)}><option value="">Todas</option>{groups.map(g=><option key={g} value={g}>{groupName(g)}</option>)}</select></label></div>
  <div className="ex-top" role="group" aria-label="Fecha de actualización de las carpetas" style={{flexWrap:'wrap'}}>
@@ -252,14 +272,19 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  <header style={{background:'#173952',color:'white',padding:'18px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><small style={{letterSpacing:2}}>GUÍA DE IMPRESIÓN</small><h2 style={{margin:'4px 0 0',color:'inherit',textTransform:'uppercase'}}>{groupName(groupOf(selected))}</h2></div><button className="secondary" aria-label="Cerrar" disabled={assetBusy} onClick={()=>dialog.current?.close()}><X size={18}/></button></header>
  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,300px),1fr))',gap:24,padding:24}}>
  <figure style={{margin:0,textAlign:'center',minWidth:0}}>{currentPair&&<div aria-label="Caras del gráfico">{[currentPair.front,currentPair.back].map((x,i)=><button key={x.id} className="secondary" aria-pressed={selected.id===x.id} onClick={()=>open(x)}>{i===0?'Frente':'Reverso'} · {faceName(x)}</button>)}</div>}{hasDimensions(selected.spec)&&<p><strong>↔ {selected.spec[2]} cm de ancho</strong></p>}
- {fileError?<p role="alert">{fileError}</p>:!link?<p role="status">Preparando archivo…</p>:/\.(jpe?g|png)$/i.test(selected.name)?<a href={link.url} target="_blank" rel="noreferrer" aria-label="Abrir imagen a tamaño completo"><img alt={graphicName(selected)} src={link.url} style={{display:'block',maxWidth:'100%',maxHeight:'56vh',margin:'auto',objectFit:'contain'}}/></a>:/\.pdf$/i.test(selected.name)?<GraphicPdfPreview key={selected.id+':'+(selected.revision||'')} url={link.url} name={graphicName(selected)}/>:<p>Este formato se consulta descargando el original.</p>}
+ {fileError?<p role="alert">{fileError}</p>:/\.(jpe?g|png)$/i.test(selected.name)?(link?.url
+  ?<img alt={graphicName(selected)} src={link.url} referrerPolicy="no-referrer" onError={()=>setFileError('Vista previa no disponible.')} style={{display:'block',maxWidth:'100%',maxHeight:'56vh',margin:'auto',objectFit:'contain'}}/>
+  :<p role="status">{link?'Vista previa no disponible. Puedes descargar el original.':'Cargando miniatura…'}</p>)
+  :/\.pdf$/i.test(selected.name)?(link?.url?<Suspense fallback={<p role="status">Preparando vista previa…</p>}><GraphicPdfPreview key={selected.id+':'+(selected.revision||'')} url={link.url} name={graphicName(selected)}/></Suspense>
+  :pdfPreview?<p role="status">Preparando vista previa…</p>:<button className="secondary" onClick={()=>setPdfPreview(true)}>Ver PDF</button>)
+  :<p>Este formato se consulta descargando el original.</p>}
  {hasDimensions(selected.spec)&&<p><strong>↕ {selected.spec[3]} cm de alto</strong></p>}</figure>
  <section style={{background:'#f2f6f8',borderRadius:10,padding:20}}><small>FICHA DEL GRÁFICO</small>{canManage&&<div style={{display:'flex',gap:10,flexWrap:'wrap',margin:'14px 0'}}><input ref={replaceInput} hidden type="file" accept=".jpg,.jpeg,.png,.psd,.pdf" onChange={e=>void uploadGraphic(e.target.files?.[0]||null,selected)}/><button className="secondary" disabled={assetBusy||!selected.revision} onClick={()=>{setPendingDelete(false);replaceInput.current?.click();}}><Upload size={16}/> Reemplazar original</button><button className="secondary" disabled={assetBusy||!selected.revision} onClick={()=>{setAssetError('');setPendingDelete(true);}}><Trash2 size={16}/> Eliminar gráfico</button></div>}{assetBusy&&<p role="status">Procesando archivo… {assetProgress}%</p>}{assetError&&<p role="alert">{assetError}</p>}{canManage&&pendingDelete&&<div className="soft-note" style={{display:'block'}}><p>Se eliminará <strong>{selected.name}</strong> del portal y de Dropbox.</p><button className="primary" disabled={assetBusy} onClick={()=>void removeGraphic()}>Confirmar eliminación</button><button className="secondary" disabled={assetBusy} onClick={()=>setPendingDelete(false)}>Cancelar</button></div>}<h3>{selected.spec?.[0]||(currentPair&&catalogKey(selected.folder)==='inf-despedida'?'Bienvenida / Despedida':graphicName(selected))}</h3>{canManage&&<label>Familia<select disabled={groupBusy||assetBusy} value={groupOf(selected)} onChange={e=>changeGroup(e.target.value,selected.id)}>{groups.map(g=><option key={g} value={g}>{groupName(g)}</option>)}</select></label>}{groupError&&<p role="alert">{groupError}</p>}{canManage&&(draft?<form onSubmit={save}>{['Nombre','Material','Ancho (cm)','Alto (cm)','Cantidad a imprimir','Indicaciones de impresión'].map((label,i)=><label key={label}>{label}<input required={i<4} maxLength={i===5?1000:160} type={i>=2&&i<=4?'number':'text'} step={i===4?'1':i>=2&&i<=3?'any':undefined} min={i===4?1:undefined} value={draft[i]??''} onChange={e=>{const value=e.target.value;setDraft(d=>{if(!d)return d;const next=[...d];next[i]=value;return next;});}}/></label>)}{currentPair?.back.id!==selected.id&&<><label><input type="checkbox" checked={draftDouble} onChange={e=>setDraftDouble(e.target.checked)}/> Doble cara</label>{draftDouble&&<label>Archivo del reverso<select required value={draftReverse} onChange={e=>setDraftReverse(e.target.value)}><option value="">Selecciona el reverso</option>{reverseCandidates(selected).map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}</>}{editError&&<p role="alert">{editError}</p>}<button className="primary" disabled={saving||assetBusy}>Guardar especificaciones</button><button type="button" className="secondary" disabled={saving||assetBusy} onClick={()=>setDraft(null)}>Cancelar</button></form>:<button className="secondary" onClick={()=>startEdit(selected)}>Editar especificaciones</button>)}{selected.spec?<dl><dt>Medida final (ancho × alto)</dt><dd><strong>{hasDimensions(selected.spec)?`${selected.spec[2]} × ${selected.spec[3]} cm`:'No indicada en el Excel'}</strong></dd><dt>Material de fabricación</dt><dd>{selected.spec[1].replace(/(\d)\s*ml\b/gi,'$1 mm')}</dd>{printNotes(selected)&&<><dt>Indicaciones de impresión</dt><dd>{printNotes(selected)}</dd></>}</dl>:<p>Especificaciones por confirmar</p>}<dl><dt>Descargas registradas</dt><dd>{selected.downloads??'—'}</dd>
  <dt>Subido</dt><dd>{selected.uploadedAt?graphicDate.format(new Date(selected.uploadedAt)):'Sin fecha registrada'}</dd>
  <dt>Última actualización</dt><dd>{latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)?graphicDate.format(new Date(latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)!)):'Sin fecha registrada'}</dd></dl>
  {downloadNotice&&<p role="status">{downloadNotice}</p>}
  <div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10}}><PrintQuantity quantity={selected.spec?.[4]}/>
- {link&&<a className="primary" href={link.download} download={selected.name} onClick={()=>{setDownloadNotice('');void countDownload(selected);}} rel="noreferrer"><Download size={17}/> Descargar original</a>}</div></section>
+ <button className="primary" disabled={downloading} onClick={()=>void downloadOriginal(selected)}><Download size={17}/> {downloading?'Descargando…':'Descargar original'}</button></div></section>
  </div></article>}</dialog>
  </section>;
 }

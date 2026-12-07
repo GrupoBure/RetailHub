@@ -37,6 +37,8 @@ jobs:
         run: node ../server/test-exhibitors.mjs
       - name: Validar consulta de exhibidores en lote
         run: node ../server/test-exhibit-batch.mjs
+      - name: Validar miniaturas privadas y descargas de Dropbox
+        run: node ../server/test-dropbox-previews.mjs
       - name: Revisar archivos de salida
         run: |
           test -s dist/index.html

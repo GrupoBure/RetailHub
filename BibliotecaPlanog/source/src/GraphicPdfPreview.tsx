@@ -1,3 +1,4 @@
+import {fetchDropboxFile} from './dropboxDelivery';
 import {useEffect,useRef,useState} from 'react';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type {PDFDocumentProxy} from 'pdfjs-dist';
@@ -10,8 +11,8 @@ export default function GraphicPdfPreview({url,name}:{url:string;name:string}){
  useEffect(()=>{
   let active=true,task:ReturnType<typeof import('pdfjs-dist')['getDocument']>|undefined;const controller=new AbortController();setPdf(null);setPage(1);setError('');setBusy(true);
   (async()=>{try{
-   const [pdfjs,response]=await Promise.all([import('pdfjs-dist'),fetch(url,{signal:controller.signal})]);
-   if(!response.ok)throw Error('No se pudo abrir el PDF.');const bytes=await response.arrayBuffer();if(!active)return;
+   const [pdfjs,response]=await Promise.all([import('pdfjs-dist'),fetchDropboxFile(url,controller.signal)]);
+   const bytes=await response.arrayBuffer();if(!active)return;
    pdfjs.GlobalWorkerOptions.workerSrc=pdfWorkerUrl;task=pdfjs.getDocument({data:bytes,isEvalSupported:false});const document=await task.promise;if(active)setPdf(document);
   }catch(e){if(active){setError((e as Error).name==='PasswordException'?'Este PDF requiere contraseña. Descarga el original para abrirlo.':'No se pudo generar la vista previa. Puedes descargar el PDF original.');setBusy(false);}}})();
   return()=>{active=false;controller.abort();void task?.destroy().catch(()=>{});};

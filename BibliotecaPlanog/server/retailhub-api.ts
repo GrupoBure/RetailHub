@@ -250,7 +250,7 @@ async function documentRecord(id:string,user:any){
  // Re-check Dropbox location: a moved file must not inherit its former store's access.
  const [folder,file]=await Promise.all([liveFolder(store),dbx('files/get_metadata',{path:d.dropbox_id})]);
  const section=sectionForPath(String(file.path_lower||''),folder.path_lower,String(file.name));
- if(file['.tag']!=='file'||!section||section!==sectionName(d.category))throw new PortalError(404,'Archivo no disponible en esta sección. Sincroniza Dropbox.');return {...d,filename:file.name,category:section};
+ if(file['.tag']!=='file'||!section||section!==sectionName(d.category))throw new PortalError(404,'Archivo no disponible en esta sección. Sincroniza Dropbox.');return {...d,filename:file.name,category:section,revision:file.rev};
 }
 // Expiring settings records contain only ticket hashes, never readable file links.
 let cleanedAt=0;
@@ -572,9 +572,45 @@ async function graphicDeliveryRoutes(r:Request,p:string[],user:any){
  return json({row:rows[0]},create?201:200);
 }
 
+const graphicImage=/\.(jpe?g|png)$/i;
+async function dropboxDelivery(path:string,revision?:string){
+ const result=await dbx('files/get_temporary_link',{path});
+ if(revision!==undefined&&result.metadata?.rev!==revision)throw new PortalError(409,'El archivo cambió. Actualiza la página e intenta de nuevo.');
+ const url=new URL(result.link);
+ if(url.protocol!=='https:'||!url.hostname.endsWith('.dropboxusercontent.com'))throw new PortalError(502,'Dropbox no devolvió un enlace válido.');
+ return url.href;
+}
+async function graphicPreview(file:any,detail:boolean){
+ if(!graphicImage.test(file.name)||file.size>20_000_000)return null;
+ const size=detail?'w640h480':'w256h256';
+ const directory=graphicRoot().replace(/\/[^/]+$/,'')+'/_vistas_previas';
+ const revision=String(file.rev);
+ const target=directory+'/'+await digest(JSON.stringify([file.id,revision,size]))+'.jpg';
+ try{return await dropboxDelivery(target);}catch(e){if(!(e instanceof DropboxNotFound))throw e;}
+ const thumb=await content('files/get_thumbnail_v2',{resource:{'.tag':'path',path:file.id},format:{'.tag':'jpeg'},size:{'.tag':size},mode:{'.tag':'fit'}});
+ const result=JSON.parse(thumb.headers.get('Dropbox-API-Result')||'null');
+ if(result?.file_metadata?.rev!==revision){await thumb.body?.cancel();throw new PortalError(409,'El gráfico cambió. Actualiza la página e intenta de nuevo.');}
+ const bytes=await thumb.arrayBuffer();
+ const options={path:target,mode:{'.tag':'overwrite'},mute:true};
+ try{await content('files/upload',options,bytes);}catch(e){
+  if(!(e instanceof PortalError)||e.status!==502)throw e;
+  try{await dbx('files/create_folder_v2',{path:directory,autorename:false});}
+  catch(createError){if(!(createError instanceof PortalError)||createError.status!==409)throw createError;}
+  await content('files/upload',options,bytes);
+ }
+ return await dropboxDelivery(target);
+}
 async function graphicsRoutes(r:Request,p:string[],user:any){
  if(r.method==='GET'&&p.length===2&&p[1]==='access')return json({allowed:graphicAccess(user),manage:canManageGraphics(user)});
  if(!graphicAccess(user))throw new PortalError(403,'No tienes acceso a Gráficos.');
+ if(r.method==='POST'&&p.length===2&&(p[1]==='preview'||p[1]==='delivery')){
+  const {id,revision,detail}=await bodyJSON(r,2048);
+  if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id))throw new PortalError(404,'Gráfico no disponible.');
+  const file=await dbx('files/get_metadata',{path:id});
+  if(!graphicFile(file))throw new PortalError(404,'Gráfico no disponible.');
+  if(revision!==undefined&&revision!==file.rev)throw new PortalError(409,'El gráfico cambió. Actualiza la página para consultar la nueva versión.');
+  return json({url:p[1]==='preview'?await graphicPreview(file,detail===true):await dropboxDelivery(id,file.rev)});
+ }
  if(p[1]==='deliveries')return await graphicDeliveryRoutes(r,p,user);
  if(p.length===2&&p[1]==='folder'&&(r.method==='POST'||r.method==='DELETE')){
   if(user.app_metadata?.role!=='admin')throw new PortalError(403,'Solo administradores pueden eliminar carpetas.');
@@ -1323,6 +1359,8 @@ async function handleRequest(r:Request){
  const fields='id,title,filename,category,size,modified_at,published,store_id,revision';
  const rows=await supa('/rest/v1/rh_documents?select='+fields+'&store_id=eq.'+id+'&category=in.(Planogramas,Listados)'+(user.app_metadata.role==='admin'?'':'&published=eq.true')+'&order=modified_at.desc&limit=5000');
  return json({documents:rows.filter((d:any)=>sectionName(d.category)===fileSection(String(d.filename))&&fileSection(String(d.filename))!==null)});}
+ if(p[0]==='documents'&&p.length===3&&p[2]==='delivery'&&method==='POST'){
+ const d=await documentRecord(p[1],user);return json({url:await dropboxDelivery(d.dropbox_id,d.revision)});}
  if(p[0]==='documents'&&p[1]&&p[2]==='link'&&method==='POST'){
  await documentRecord(p[1],user);const token=crypto.randomUUID()+crypto.randomUUID();
  const expires=Date.now()+15*60*1000;await transient('file:'+await digest(token),{uid:user.id,doc:p[1],expires});
