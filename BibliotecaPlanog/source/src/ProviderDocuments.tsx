@@ -9,12 +9,35 @@ const slots=[['quote','Cotización'],['invoice','Factura'],['complement','Comple
 const empty={project:'',provider:'',description:''};
 export default function ProviderDocuments({api,stores,canEdit}:{api:Request;stores:{name:string}[];canEdit:boolean}){
  const current=useRef(api);current.current=api;
- const [rows,setRows]=useState<Row[]>([]),[files,setFiles]=useState<Attachment[]>([]),[project,setProject]=useState(''),[status,setStatus]=useState('all'),[search,setSearch]=useState(''),[draft,setDraft]=useState<(typeof empty&Partial<Row>)|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ const [rows,setRows]=useState<Row[]>([]),[files,setFiles]=useState<Attachment[]>([]),[project,setProject]=useState(''),[status,setStatus]=useState('all'),[search,setSearch]=useState(''),[draft,setDraft]=useState<(typeof empty&Partial<Row>)|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[loadError,setLoadError]=useState('');
  const projects=[...new Set([...stores.map(s=>s.name),...rows.map(r=>r.project)])].sort((a,b)=>a.localeCompare(b,'es'));
  const filtered=rows.filter(r=>(!project||r.project===project)&&(status==='all'||r.closed===(status==='closed'))&&[r.provider,r.description].join(' ').toLowerCase().includes(search.toLowerCase()));
- async function refresh(){const d=await current.current('provider-documents');setRows(d.rows);setFiles(d.files);}
- useEffect(()=>{refresh().catch(e=>setError(e.message)).finally(()=>setLoading(false));},[]);
- async function run(fn:()=>Promise<void>){setBusy(true);setError('');try{await fn();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ const refreshState=useRef({active:false,request:0,pending:false,working:false,lastStart:0});
+ async function refresh(){
+  const state=refreshState.current;
+  const request=++state.request;state.pending=true;state.lastStart=Date.now();
+  try{
+   const d=await current.current('provider-documents',{cache:'no-store'});
+   if(state.active&&request===state.request){setRows(d.rows);setFiles(d.files);setLoading(false);setLoadError('');}
+  }finally{if(request===state.request)state.pending=false;}
+ }
+ useEffect(()=>{
+  const state=refreshState.current;state.active=true;
+  const autoRefresh=()=>{
+   if(document.visibilityState!=='visible'||state.working||state.pending||Date.now()-state.lastStart<5000)return;
+   void refresh().catch(()=>{/* Preserve the last successful view; retry on the next wake or interval. */});
+  };
+  void refresh().catch(e=>{if(state.active){setLoadError(e.message);setLoading(false);}});
+  const timer=window.setInterval(autoRefresh,60000);
+  window.addEventListener('focus',autoRefresh);
+  document.addEventListener('visibilitychange',autoRefresh);
+  return ()=>{state.active=false;state.request++;state.pending=false;window.clearInterval(timer);window.removeEventListener('focus',autoRefresh);document.removeEventListener('visibilitychange',autoRefresh);};
+ },[]);
+ async function run(fn:()=>Promise<void>){
+  const state=refreshState.current;if(state.working)return;
+  state.working=true;state.request++;state.pending=false;setBusy(true);setError('');
+  try{await fn();}catch(e){if(state.active)setError((e as Error).message);}finally{state.working=false;if(state.active){setBusy(false);setLoading(false);}}
+ }
  const send=(path:string,method:string,body:unknown)=>current.current(path,{method,body:JSON.stringify(body)});
  function upload(row:Row,slot:string,list:FileList|null){if(!list?.length)return;const selected=Array.from(list);void run(async()=>{for(const file of selected){await current.current('provider-documents/'+row.id+'/upload?slot='+slot+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});await refresh();}});}
  async function download(file:Attachment){await run(async()=>{const result=await send('provider-documents/'+file.id+'/delivery','POST',{});const response=await fetchDropboxFile(result.url);saveDropboxFile(await response.blob(),file.filename);});}
@@ -23,10 +46,10 @@ export default function ProviderDocuments({api,stores,canEdit}:{api:Request;stor
  return <section className="panel pd-panel">
  <div className="pd-toolbar"><label>Proyecto<select value={project} disabled={busy} onChange={e=>setProject(e.target.value)}><option value="">Todos los proyectos</option>{projects.map(p=><option key={p}>{p}</option>)}</select></label><label>Estado<select value={status} onChange={e=>setStatus(e.target.value)}><option value="all">Todos</option><option value="open">Abiertos</option><option value="closed">Cerrados</option></select></label><label>Buscar<input placeholder="Proveedor o descripción" value={search} onChange={e=>setSearch(e.target.value)}/></label><button className="secondary small" disabled={busy} onClick={()=>void run(refresh)}><RefreshCw size={16}/>Actualizar</button>{canEdit&&<button className="primary" disabled={busy||!!draft} onClick={()=>setDraft({...empty,project})}><Plus size={16}/>Agregar registro</button>}</div>
  <p className="pd-caption">{filtered.length} registros · {filtered.filter(r=>!r.closed).length} abiertos · {filtered.filter(r=>r.closed).length} cerrados</p>
- {error&&<div role="alert" className="error-banner">{error}</div>}
+ {(error||loadError)&&<div role="alert" className="error-banner">{error||loadError}</div>}
  {canEdit&&draft&&<form className="pd-form" onSubmit={e=>{e.preventDefault();void run(async()=>{await send('provider-documents'+(draft.id?'/'+draft.id:''),draft.id?'PATCH':'POST',{project:draft.project,provider:draft.provider,description:draft.description,updated_at:draft.updated_at});await refresh();setProject(draft.project.trim());setDraft(null);});}}><label>Proyecto<input required maxLength={160} list="pd-projects" value={draft.project} onChange={e=>setDraft({...draft,project:e.target.value})}/><datalist id="pd-projects">{projects.map(p=><option key={p} value={p}/>)}</datalist></label><label>Proveedor<input required maxLength={160} value={draft.provider} onChange={e=>setDraft({...draft,provider:e.target.value})}/></label><label>Descripción<textarea maxLength={2000} value={draft.description} onChange={e=>setDraft({...draft,description:e.target.value})}/></label><div className="pd-form-actions"><button type="button" className="secondary" disabled={busy} onClick={()=>setDraft(null)}>Cancelar</button><button className="primary" disabled={busy}>Guardar</button></div></form>}
  <div className="table-scroll pd-scroll"><table className="pd-table"><thead><tr><th>Proveedor</th><th>Descripción</th>{slots.map(([id,label])=><th key={id}>{label}</th>)}<th>Estado</th></tr></thead><tbody>
  {filtered.map(row=><tr key={row.id}><td><b>{row.provider}</b><small>{row.project}</small>{canEdit&&<button className="text-link" disabled={busy||!!draft} onClick={()=>setDraft({...row})}><Pencil size={13}/>Editar</button>}</td><td className="pd-description">{row.description||'—'}</td>{slots.map(([id,label])=><td key={id}><div className="pd-files">{files.filter(f=>f.row_id===row.id&&f.slot===id).map(f=>{const ext=f.filename.split('.').at(-1)?.toUpperCase();const Icon=ext==='XML'?FileCode:['PNG','JPG','JPEG','WEBP'].includes(ext||'')?Image:FileText;return <div key={f.id} className="pd-file-wrap"><button className={'pd-file pd-'+ext?.toLowerCase()} title={f.filename} disabled={busy} onClick={()=>void download(f)}><Icon size={19}/><span>{ext}</span><Download size={12}/><small>{f.filename}</small></button>{canEdit&&!row.closed&&<button type="button" className="icon-btn danger-icon pd-remove" title="Retirar archivo" aria-label={'Retirar '+f.filename} disabled={busy} onClick={()=>archive(f)}><X size={15}/></button>}</div>;})}{canEdit&&!row.closed&&<label className={'pd-upload '+(busy?'pd-disabled':'')}><Upload size={14}/>Adjuntar<input disabled={busy} type="file" multiple accept=".pdf,.xml,.xlsx,.xls,.png,.jpg,.jpeg,.webp" aria-label={'Adjuntar '+label+' de '+row.provider} onChange={e=>{upload(row,id,e.target.files);e.target.value='';}}/></label>}</div></td>)}<td><label className={'pd-status '+(row.closed?'closed':'')}><input type="checkbox" checked={row.closed} disabled={busy||!canEdit} onChange={()=>toggle(row)}/>{row.closed?'Cerrado':'Abierto'}</label><small>{row.closed?'Finiquitado':'En proceso'}</small></td></tr>)}
  {!filtered.length&&<tr><td colSpan={9} className="pd-empty">{loading?'Cargando documentos…':'No hay registros para estos filtros.'}</td></tr>}
- </tbody></table></div><p className="pd-caption">PDF, XML, Excel e imágenes · Hasta 10 MB por archivo · Descargas originales desde Dropbox.</p></section>;
+ </tbody></table></div><p className="pd-caption">PDF, XML, Excel e imágenes · Hasta 10 MB por archivo · Descargas originales desde Dropbox · Actualización automática cada minuto mientras la pantalla está visible.</p></section>;
 }
