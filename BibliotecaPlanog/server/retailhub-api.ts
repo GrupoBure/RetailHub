@@ -1111,6 +1111,63 @@ async function mountingRoutes(r:Request,p:string[],user:any){
  throw new PortalError(404,'Ruta de montaje no disponible.');
 }
 
+const providerDocumentSlots=['quote','invoice','complement','payment','settlement','final_payment'];
+function providerDocText(value:unknown,max:number,required=true){
+ const v=typeof value==='string'?value.trim():'';
+ if((required&&!v)||v.length>max)throw new PortalError(400,'Revisa los campos del registro.');
+ return v;
+}
+async function providerDocRow(id:unknown){
+ if(!uuid(id))throw new PortalError(404,'Registro no disponible.');
+ const rows=await supa('/rest/v1/rh_provider_documents?id=eq.'+id+'&select=*');
+ if(!rows[0])throw new PortalError(404,'Registro no disponible.');return rows[0];
+}
+async function providerDocumentsRoutes(r:Request,p:string[],user:any){
+ membership(user,true);const method=r.method;
+ const rowsPath='/rest/v1/rh_provider_documents',filesPath='/rest/v1/rh_provider_document_files';
+ if(p.length===1&&method==='GET'){
+  const rows=await supa(rowsPath+'?select=*&order=created_at.desc&limit=1000');
+  const files=await supa(filesPath+'?select=id,row_id,slot,filename,created_at&order=created_at.asc&limit=1000');
+  return json({rows,files});
+ }
+ if(p.length===1&&method==='POST'){
+  const b=await bodyJSON(r);
+  const rows=await supa(rowsPath,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({project:providerDocText(b.project,160),provider:providerDocText(b.provider,160),description:providerDocText(b.description,2000,false),created_by:user.id})});
+  return json({row:rows[0]},201);
+ }
+ if(p.length===2&&method==='PATCH'){
+  const row=await providerDocRow(p[1]),b=await bodyJSON(r);
+  if(b.updated_at!==row.updated_at)throw new PortalError(409,'El registro cambió. Actualiza la tabla.');
+  const update:any={updated_at:new Date().toISOString()};
+  if(typeof b.closed==='boolean'){update.closed=b.closed;update.closed_at=b.closed?update.updated_at:null;update.closed_by=b.closed?user.id:null;}
+  else{update.project=providerDocText(b.project,160);update.provider=providerDocText(b.provider,160);update.description=providerDocText(b.description,2000,false);}
+  const rows=await supa(rowsPath+'?id=eq.'+row.id+'&updated_at=eq.'+encodeURIComponent(row.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(update)});
+  if(!rows.length)throw new PortalError(409,'El registro cambió. Actualiza la tabla.');return json({row:rows[0]});
+ }
+ if(p.length===3&&p[2]==='upload'&&method==='POST'){
+  const row=await providerDocRow(p[1]);if(row.closed)throw new PortalError(409,'Reabre el registro antes de adjuntar archivos.');
+  const url=new URL(r.url),slot=url.searchParams.get('slot'),name=url.searchParams.get('name')||'';
+  if(!providerDocumentSlots.includes(slot||'')||!name||name.length>150||/[\/\\\u0000-\u001f]/.test(name)||!/^.+\.(pdf|xml|xlsx?|png|jpe?g|webp)$/i.test(name))throw new PortalError(400,'Adjunta PDF, XML, Excel o imagen.');
+  const bytes=await bounded(r,10*1024*1024);if(!bytes.length)throw new PortalError(400,'El archivo está vacío.');
+  const root=config().root.replace(/\/[^/]+$/,'')+'/Control documental';
+  for(const path of [root,root+'/'+row.id,root+'/'+row.id+'/'+slot]){
+   try{await dbx('files/create_folder_v2',{path,autorename:false});}catch(e){if(!(e instanceof PortalError)||e.status!==409)throw e;const m=await dbx('files/get_metadata',{path});if(m['.tag']!=='folder')throw e;}
+  }
+  const id=crypto.randomUUID(),path=root+'/'+row.id+'/'+slot+'/'+id+'_'+name;
+  const response=await content('files/upload',{path,mode:'add',autorename:false,mute:false},bytes),meta=await response.json();
+  if(!meta.id||!meta.rev)throw new PortalError(502,'Dropbox no confirmó la carga.');
+  const files=await supa(filesPath,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({id,row_id:row.id,slot,filename:name,dropbox_id:meta.id,revision:meta.rev})});
+  return json({file:{id:files[0].id,row_id:row.id,slot,filename:name,created_at:files[0].created_at}},201);
+ }
+ if(p.length===3&&p[2]==='delivery'&&method==='POST'){
+  if(!uuid(p[1]))throw new PortalError(404,'Archivo no disponible.');
+  const files=await supa(filesPath+'?id=eq.'+p[1]+'&select=*'),file=files[0];
+  if(!file)throw new PortalError(404,'Archivo no disponible.');
+  return json({url:await dropboxDelivery(file.dropbox_id,file.revision),filename:file.filename});
+ }
+ throw new PortalError(404,'Ruta no disponible.');
+}
+
 async function handleRequest(r:Request){
  try{
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
@@ -1169,6 +1226,7 @@ async function handleRequest(r:Request){
   return new Response(original.body,{headers:{...cors,'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Disposition':(url.searchParams.has('download')||mime==='application/octet-stream'?'attachment':'inline')+"; filename*=UTF-8''"+encodeURIComponent(e.name).replace(/'/g,'%27')}});
  }
  const admin=['users','sync','connections','upload','dropbox'].includes(p[0]); const user=await requireUser(r,admin);
+ if(p[0]==='provider-documents')return await providerDocumentsRoutes(r,p,user);
  if(p[0]==='provider-pending')return await providerPendingRoutes(r,p,user);
  if(p[0]==='etiquetado')return await labelingRoutes(r,p,user);
  if(p[0]==='graphics')return await graphicsRoutes(r,p,user);
