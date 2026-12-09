@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {FileText,FileCode,Image,Upload,Download,Plus,Pencil,RefreshCw,X} from 'lucide-react';
 import {fetchDropboxFile,saveDropboxFile} from './dropboxDelivery';
 import './provider-documents.css';
+import {watchProviderDocuments} from './provider-documents-realtime';
 type Request=(path:string,init?:RequestInit)=>Promise<any>;
 type Row={id:string;project:string;provider:string;description:string;closed:boolean;updated_at:string;closed_at:string|null};
 type Attachment={id:string;row_id:string;slot:string;filename:string};
@@ -9,34 +10,40 @@ const slots=[['quote','Cotización'],['invoice','Factura'],['complement','Comple
 const empty={project:'',provider:'',description:''};
 export default function ProviderDocuments({api,stores,canEdit}:{api:Request;stores:{name:string}[];canEdit:boolean}){
  const current=useRef(api);current.current=api;
- const [rows,setRows]=useState<Row[]>([]),[files,setFiles]=useState<Attachment[]>([]),[project,setProject]=useState(''),[status,setStatus]=useState('all'),[search,setSearch]=useState(''),[draft,setDraft]=useState<(typeof empty&Partial<Row>)|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[loadError,setLoadError]=useState('');
+ const [rows,setRows]=useState<Row[]>([]),[files,setFiles]=useState<Attachment[]>([]),[project,setProject]=useState(''),[status,setStatus]=useState('all'),[search,setSearch]=useState(''),[draft,setDraft]=useState<(typeof empty&Partial<Row>)|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[live,setLive]=useState(false);
  const projects=[...new Set([...stores.map(s=>s.name),...rows.map(r=>r.project)])].sort((a,b)=>a.localeCompare(b,'es'));
  const filtered=rows.filter(r=>(!project||r.project===project)&&(status==='all'||r.closed===(status==='closed'))&&[r.provider,r.description].join(' ').toLowerCase().includes(search.toLowerCase()));
- const refreshState=useRef({active:false,request:0,pending:false,working:false,lastStart:0});
+ const refreshState=useRef({active:false,request:0,pending:false,working:false,lastStart:0,dirty:false,wake:()=>{}});
  async function refresh(){
   const state=refreshState.current;
-  const request=++state.request;state.pending=true;state.lastStart=Date.now();
+  const request=++state.request;state.pending=true;state.dirty=false;state.lastStart=Date.now();
   try{
    const d=await current.current('provider-documents',{cache:'no-store'});
    if(state.active&&request===state.request){setRows(d.rows);setFiles(d.files);setLoading(false);setLoadError('');}
-  }finally{if(request===state.request)state.pending=false;}
+  }finally{if(request===state.request){state.pending=false;if(state.dirty)state.wake();}}
  }
  useEffect(()=>{
   const state=refreshState.current;state.active=true;
-  const autoRefresh=()=>{
-   if(document.visibilityState!=='visible'||state.working||state.pending||Date.now()-state.lastStart<5000)return;
-   void refresh().catch(()=>{/* Preserve the last successful view; retry on the next wake or interval. */});
+  let timer:number|undefined;
+  const flush=()=>{
+   if(!state.active||!state.dirty||state.working||state.pending||document.visibilityState!=='visible')return;
+   void refresh().catch(e=>{if(state.active)setLoadError(e.message);});
   };
+  const schedule=()=>{state.dirty=true;window.clearTimeout(timer);timer=window.setTimeout(flush,250);};
+  state.wake=schedule;
+  const resume=()=>{if(document.visibilityState==='visible'&&Date.now()-state.lastStart>=5000)schedule();else if(state.dirty)flush();};
   void refresh().catch(e=>{if(state.active){setLoadError(e.message);setLoading(false);}});
-  const timer=window.setInterval(autoRefresh,60000);
-  window.addEventListener('focus',autoRefresh);
-  document.addEventListener('visibilitychange',autoRefresh);
-  return ()=>{state.active=false;state.request++;state.pending=false;window.clearInterval(timer);window.removeEventListener('focus',autoRefresh);document.removeEventListener('visibilitychange',autoRefresh);};
+  let stop=()=>{};
+  try{stop=watchProviderDocuments((path,init)=>current.current(path,init),schedule,setLive);}catch{setLive(false);}
+  window.addEventListener('focus',resume);
+  window.addEventListener('online',resume);
+  document.addEventListener('visibilitychange',resume);
+  return ()=>{state.active=false;state.request++;state.pending=false;state.dirty=false;window.clearTimeout(timer);stop();window.removeEventListener('focus',resume);window.removeEventListener('online',resume);document.removeEventListener('visibilitychange',resume);};
  },[]);
  async function run(fn:()=>Promise<void>){
   const state=refreshState.current;if(state.working)return;
   state.working=true;state.request++;state.pending=false;setBusy(true);setError('');
-  try{await fn();}catch(e){if(state.active)setError((e as Error).message);}finally{state.working=false;if(state.active){setBusy(false);setLoading(false);}}
+  try{await fn();}catch(e){if(state.active)setError((e as Error).message);}finally{state.working=false;if(state.active){setBusy(false);setLoading(false);if(state.dirty)state.wake();}}
  }
  const send=(path:string,method:string,body:unknown)=>current.current(path,{method,body:JSON.stringify(body)});
  function upload(row:Row,slot:string,list:FileList|null){if(!list?.length)return;const selected=Array.from(list);void run(async()=>{for(const file of selected){await current.current('provider-documents/'+row.id+'/upload?slot='+slot+'&name='+encodeURIComponent(file.name),{method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});await refresh();}});}
@@ -51,5 +58,5 @@ export default function ProviderDocuments({api,stores,canEdit}:{api:Request;stor
  <div className="table-scroll pd-scroll"><table className="pd-table"><thead><tr><th>Proveedor</th><th>Descripción</th>{slots.map(([id,label])=><th key={id}>{label}</th>)}<th>Estado</th></tr></thead><tbody>
  {filtered.map(row=><tr key={row.id}><td><b>{row.provider}</b><small>{row.project}</small>{canEdit&&<button className="text-link" disabled={busy||!!draft} onClick={()=>setDraft({...row})}><Pencil size={13}/>Editar</button>}</td><td className="pd-description">{row.description||'—'}</td>{slots.map(([id,label])=><td key={id}><div className="pd-files">{files.filter(f=>f.row_id===row.id&&f.slot===id).map(f=>{const ext=f.filename.split('.').at(-1)?.toUpperCase();const Icon=ext==='XML'?FileCode:['PNG','JPG','JPEG','WEBP'].includes(ext||'')?Image:FileText;return <div key={f.id} className="pd-file-wrap"><button className={'pd-file pd-'+ext?.toLowerCase()} title={f.filename} disabled={busy} onClick={()=>void download(f)}><Icon size={19}/><span>{ext}</span><Download size={12}/><small>{f.filename}</small></button>{canEdit&&!row.closed&&<button type="button" className="icon-btn danger-icon pd-remove" title="Retirar archivo" aria-label={'Retirar '+f.filename} disabled={busy} onClick={()=>archive(f)}><X size={15}/></button>}</div>;})}{canEdit&&!row.closed&&<label className={'pd-upload '+(busy?'pd-disabled':'')}><Upload size={14}/>Adjuntar<input disabled={busy} type="file" multiple accept=".pdf,.xml,.xlsx,.xls,.png,.jpg,.jpeg,.webp" aria-label={'Adjuntar '+label+' de '+row.provider} onChange={e=>{upload(row,id,e.target.files);e.target.value='';}}/></label>}</div></td>)}<td><label className={'pd-status '+(row.closed?'closed':'')}><input type="checkbox" checked={row.closed} disabled={busy||!canEdit} onChange={()=>toggle(row)}/>{row.closed?'Cerrado':'Abierto'}</label><small>{row.closed?'Finiquitado':'En proceso'}</small></td></tr>)}
  {!filtered.length&&<tr><td colSpan={9} className="pd-empty">{loading?'Cargando documentos…':'No hay registros para estos filtros.'}</td></tr>}
- </tbody></table></div><p className="pd-caption">PDF, XML, Excel e imágenes · Hasta 10 MB por archivo · Descargas originales desde Dropbox · Actualización automática cada minuto mientras la pantalla está visible.</p></section>;
+ </tbody></table></div><p className="pd-caption">PDF, XML, Excel e imágenes · Hasta 10 MB por archivo · Descargas originales desde Dropbox · {live?'Actualización en tiempo real':'Conectando actualización en tiempo real · También puedes actualizar al volver a esta ventana'}.</p></section>;
 }
