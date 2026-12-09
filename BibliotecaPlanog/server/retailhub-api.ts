@@ -71,7 +71,9 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
+function providerDocumentPermission(u:any){const v=u.app_metadata?.provider_document_permission;return ['none','view','edit'].includes(v)?v:u.app_metadata?.role==='admin'?'edit':'none';}
+function validateProviderDocumentPermission(v:unknown){if(v!=='none'&&v!=='view'&&v!=='edit')throw new PortalError(400,'Permiso de Control documental no válido.');return v;}
+export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':'reader',enabled:!u.app_metadata?.disabled,provider_document_permission:providerDocumentPermission(u),graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
 export {email};
@@ -1123,11 +1125,12 @@ async function providerDocRow(id:unknown){
  if(!rows[0])throw new PortalError(404,'Registro no disponible.');return rows[0];
 }
 async function providerDocumentsRoutes(r:Request,p:string[],user:any){
- membership(user,true);const method=r.method;
+ membership(user);const method=r.method,permission=providerDocumentPermission(user);
+ if(permission==='none'||(permission!=='edit'&&!(p.length===1&&method==='GET')&&!(p.length===3&&p[2]==='delivery'&&method==='POST')))throw new PortalError(403,'No tienes permiso para esta acción de Control documental.');
  const rowsPath='/rest/v1/rh_provider_documents',filesPath='/rest/v1/rh_provider_document_files';
  if(p.length===1&&method==='GET'){
   const rows=await supa(rowsPath+'?select=*&order=created_at.desc&limit=1000');
-  const files=await supa(filesPath+'?select=id,row_id,slot,filename,created_at&order=created_at.asc&limit=1000');
+  const files=await supa(filesPath+'?archived_at=is.null&select=id,row_id,slot,filename,created_at&order=created_at.asc&limit=1000');
   return json({rows,files});
  }
  if(p.length===1&&method==='POST'){
@@ -1159,9 +1162,17 @@ async function providerDocumentsRoutes(r:Request,p:string[],user:any){
   const files=await supa(filesPath,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({id,row_id:row.id,slot,filename:name,dropbox_id:meta.id,revision:meta.rev})});
   return json({file:{id:files[0].id,row_id:row.id,slot,filename:name,created_at:files[0].created_at}},201);
  }
+ if(p.length===3&&p[2]==='archive'&&method==='PATCH'){
+  if(!uuid(p[1]))throw new PortalError(404,'Archivo no disponible.');
+  const files=await supa(filesPath+'?id=eq.'+p[1]+'&archived_at=is.null&select=*'),file=files[0];
+  if(!file)throw new PortalError(404,'Archivo no disponible.');
+  const row=await providerDocRow(file.row_id);if(row.closed)throw new PortalError(409,'Reabre el registro antes de retirar archivos.');
+  const result=await supa(filesPath+'?id=eq.'+file.id+'&archived_at=is.null',{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived_at:new Date().toISOString(),archived_by:user.id})});
+  if(!result.length)throw new PortalError(409,'El archivo ya fue retirado.');return json({ok:true});
+ }
  if(p.length===3&&p[2]==='delivery'&&method==='POST'){
   if(!uuid(p[1]))throw new PortalError(404,'Archivo no disponible.');
-  const files=await supa(filesPath+'?id=eq.'+p[1]+'&select=*'),file=files[0];
+  const files=await supa(filesPath+'?id=eq.'+p[1]+'&archived_at=is.null&select=*'),file=files[0];
   if(!file)throw new PortalError(404,'Archivo no disponible.');
   return json({url:await dropboxDelivery(file.dropbox_id,file.revision),filename:file.filename});
  }
@@ -1471,7 +1482,7 @@ async function handleRequest(r:Request){
  return json({users:all.filter(u=>u.app_metadata?.rh_portal).map(safeUser)});}
  if(route==='users'&&method==='POST'){
  const b:any=await bodyJSON(r);const assignedStores=await validateStoreIds(b.store_ids??[]);const quotePermissions=await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
- const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':'reader',disabled:false,graphics_access:b.graphics_access===true||b.graphics_manage===true,graphics_manage:b.graphics_manage===true,...quotePermissions,exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids??[]),store_ids:assignedStores}})});
+ const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':'reader',disabled:false,provider_document_permission:validateProviderDocumentPermission(b.provider_document_permission??(b.role==='admin'?'edit':'none')),graphics_access:b.graphics_access===true||b.graphics_manage===true,graphics_manage:b.graphics_manage===true,...quotePermissions,exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids??[]),store_ids:assignedStores}})});
  return json({user:safeUser(u)},201);}
  if(p[0]==='users'&&p.length===2&&(method==='PATCH'||method==='DELETE')){
  if(!/^[a-f0-9-]{36}$/.test(p[1]))throw new PortalError(404,'Usuario no encontrado.');
@@ -1489,6 +1500,7 @@ async function handleRequest(r:Request){
  if(b.store_ids!==undefined)changes.app_metadata={...target.app_metadata,store_ids:await validateStoreIds(b.store_ids)};
  if(b.quote_view_store_ids!==undefined||b.quote_approve_store_ids!==undefined||b.quote_approval!==undefined){changes.app_metadata={...(changes.app_metadata||target.app_metadata),...await validateQuotePermissions(b,target.app_metadata)};}
  if(b.exhibit_store_ids!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids)};
+ if(b.provider_document_permission!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),provider_document_permission:validateProviderDocumentPermission(b.provider_document_permission)};
  if(b.graphics_access!==undefined){if(typeof b.graphics_access!=='boolean')throw new PortalError(400,'Permiso de Gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_access:b.graphics_access,...(!b.graphics_access?{graphics_manage:false}:{})};}
  if(b.graphics_manage!==undefined){if(typeof b.graphics_manage!=='boolean')throw new PortalError(400,'Permiso de administración de gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_manage:b.graphics_manage,...(b.graphics_manage?{graphics_access:true}:{})};}
  if(typeof b.enabled==='boolean'||b.role!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),...(typeof b.enabled==='boolean'?{disabled:!b.enabled}:{}),...(b.role!==undefined?{role:b.role}:{})};
