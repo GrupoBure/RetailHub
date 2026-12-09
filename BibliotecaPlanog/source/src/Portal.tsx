@@ -1,3 +1,4 @@
+import {mexicanDay,midnightExempt,watchMidnight} from './midnight-session';
 import ProviderDocuments from './ProviderDocuments';
 import {fetchDropboxFile,saveDropboxFile} from './dropboxDelivery';
 import TruperImages from "./TruperImages";
@@ -149,7 +150,8 @@ export default function Portal(){
  const toast=(s:string)=>{setNotice(s);setTimeout(()=>setNotice(''),5000);};
  const apiBase=()=>((window as any).RH_CONFIG?.apiBase||'').replace(/\/$/,'');
  const readSession=()=>{try{return JSON.parse(sessionStorage.getItem('rh_session')||'null');}catch{return null;}};
- const saveSession=(d:any)=>{if(d.session)sessionStorage.setItem('rh_session',JSON.stringify(d.session));};
+ const forcedLogout=useRef(false);
+ const saveSession=(d:any)=>{if(d.session&&!forcedLogout.current)sessionStorage.setItem('rh_session',JSON.stringify(d.session));};
  const refreshing=useRef<Promise<any>|null>(null);
  const renewSession=async()=>{
  if(refreshing.current)return refreshing.current;
@@ -236,8 +238,10 @@ export default function Portal(){
  useEffect(()=>{if(!selected&&!modal&&!resetPerson)return;const previous=document.activeElement as HTMLElement|null;const dialog=document.querySelector<HTMLElement>('[role=dialog]');const focusable=()=>Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),iframe')||[]).filter(e=>e.offsetParent!==null);focusable()[0]?.focus();const fn=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!busy){setSelected(null);setModal(null);setResetPerson(null);}if(e.key==='Tab'){const items=focusable(),first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}};window.addEventListener('keydown',fn);const old=document.body.style.overflow;document.body.style.overflow='hidden';return()=>{window.removeEventListener('keydown',fn);document.body.style.overflow=old;previous?.focus();};},[selected,modal,resetPerson,busy]);
  useSessionRevalidation({userId:user?.id,preview,api,setUser,onTemporaryError:setError,onInvalid:()=>sessionStorage.removeItem('rh_session')});
  function nav(t:string){if(mountingDirty.current&&!window.confirm('Hay cambios de montaje sin guardar. ¿Quieres descartarlos?'))return;setTab(t);setMobile(false);setError('');}
- async function login(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{setUser((await api('login',{method:'POST',body:JSON.stringify({username:loginName,password})},false)).user);setPassword('');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
- async function logout(){if(mountingDirty.current&&!window.confirm('Hay cambios de montaje sin guardar. ¿Quieres descartarlos y salir?'))return;if(!preview)try{await api('logout',{method:'POST'});}catch{toast('No se pudo cerrar la sesión. Vuelve a intentar.');return;}sessionStorage.removeItem('rh_session');docRequest.current++;setUser(null);setPreview(false);setDocs([]);setStores([]);setQuoteStores([]);setActiveStore(null);setTab('library');setError('');}
+ async function login(e:FormEvent){e.preventDefault();setBusy(true);setError('');forcedLogout.current=false;try{setUser((await api('login',{method:'POST',body:JSON.stringify({username:loginName,password})},false)).user);sessionStorage.setItem('rh_session_day',mexicanDay());setPassword('');}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+ async function logout(){if(mountingDirty.current&&!window.confirm('Hay cambios de montaje sin guardar. ¿Quieres descartarlos y salir?'))return;if(!preview)try{await api('logout',{method:'POST'});}catch{toast('No se pudo cerrar la sesión. Vuelve a intentar.');return;}clearLocalSession();}
+ function clearLocalSession(){forcedLogout.current=true;sessionStorage.removeItem('rh_session');sessionStorage.removeItem('rh_session_day');docRequest.current++;setUser(null);setPreview(false);setDocs([]);setStores([]);setQuoteStores([]);setActiveStore(null);setSelected(null);setModal(null);setTab('library');setError('');}
+ useEffect(()=>{if(!user||preview||midnightExempt(user.username))return;const day=sessionStorage.getItem('rh_session_day')||mexicanDay();sessionStorage.setItem('rh_session_day',day);return watchMidnight(day,()=>{void api('logout',{method:'POST'},false).catch(()=>{});clearLocalSession();setError('Tu sesión terminó a las 00:00. Inicia sesión nuevamente.');});},[user?.id,user?.username,preview]);
  async function sync(){if(preview){toast('Conecta tus cuentas para sincronizar documentos reales.');return;}setBusy(true);setError('');try{let cursor=null,total=0;do{const d=await api('sync',{method:'POST',body:JSON.stringify({cursor})});total+=d.count;cursor=d.cursor;}while(cursor);toast(`${total} documentos revisados en Dropbox.`);await loadStores();await loadDocs();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function removeDocument(e:FormEvent){e.preventDefault();if(!deleteDocumentTarget)return;if(preview){toast('Vista de diseño: no se eliminó ningún archivo.');return;}setBusy(true);setError('');try{
  await api('documents/'+deleteDocumentTarget.id,{method:'DELETE',body:JSON.stringify({confirm_filename:deleteDocumentTarget.filename})});docRequest.current++;setDocs(x=>x.filter(d=>d.id!==deleteDocumentTarget.id));if(selected?.id===deleteDocumentTarget.id)setSelected(null);setModal(null);setDeleteDocumentTarget(null);announceDocumentChange();toast('Archivo eliminado del portal y de Dropbox.');
