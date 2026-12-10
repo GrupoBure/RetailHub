@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {exhibitExcelRows,exhibitWorkbook,exhibitExcelFilename} from '../source/src/exhibit-excel.ts';
+import {readReceivingWorkbook} from '../source/src/receiving-xlsx.ts';
+const product={id:'1',code:'00456',key:'CL-1',description:'Accesorio & <prueba>',brand:'Truper',dimensions:'10 cm',installation:'Corte 5 cm',source:'https://www.truper.com/',specs:[{label:'Material',value:'Acero'}],placement:'Arriba',zone:null,image:'',drawing:''};
+const data={name:'Regaderas / 1',products:[product,{...product,id:'2',placement:'Abajo'},{...product,id:'3',description:'Otro modelo'},{...product,id:'4',code:'',description:'=1+1'}]};
+const rows=exhibitExcelRows(data);
+assert.equal(rows.length,4);
+assert.deepEqual(rows[1],['00456','CL-1','Accesorio & <prueba>','2','Truper','10 cm','Corte 5 cm','Material: Acero','1 · Arriba; 2 · Abajo','https://www.truper.com/','Regaderas / 1']);
+assert.equal(rows[2][3],'1');assert.equal(rows[3][2],'=1+1');
+assert.equal(rows.slice(1).reduce((sum,r)=>sum+Number(r[3]),0),data.products.length);
+assert.deepEqual(await readReceivingWorkbook(exhibitWorkbook(data).buffer),rows);
+assert.equal(exhibitExcelFilename(data.name),'Accesorios - Regaderas - 1.xlsx');
+assert.equal(exhibitExcelRows({...data,products:[]}).length,1);
+console.log('Exportación XLSX de exhibidores: OK');
