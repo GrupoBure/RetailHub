@@ -2,7 +2,7 @@
 export type TruperProduct={code:string;description:string;key:string;brand:string;dimensions:string;installation:string;source:string;specs:{label:string;value:string}[]};
 type TruperSection={title:string;rows:string[][];icons:string[]};
 type TruperDetails={features:string[];origin:string;sections:TruperSection[];links:{label:string;url:string}[]};
-export type TruperResult={product:TruperProduct;imageDataUrl:string;drawingDataUrl:string;warnings:string[];details?:TruperDetails};
+export type TruperResult={product:TruperProduct;imageDataUrl:string;drawingDataUrl:string;warnings:string[];details?:TruperDetails;photoURL?:string;previewURL?:string;drawingURL?:string};
 export function truperText(s:string){const entities:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ',uuml:'ü',Aacute:'Á',Eacute:'É',Iacute:'Í',Oacute:'Ó',Uacute:'Ú',Ntilde:'Ñ',Uuml:'Ü',deg:'°',times:'×',Oslash:'Ø',oslash:'ø'};return s.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<!--[\s\S]*?-->/gi,' ').replace(/<[^>]*>/g,' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,n)=>{if(n[0]==='#'){const code=n[1].toLowerCase()==='x'?parseInt(n.slice(2),16):Number(n.slice(1));return code>0&&code<=0x10ffff?String.fromCodePoint(code):all;}return entities[n]??all;}).replace(/\s+/g,' ').trim();}
 export function truperURL(value:string,kind:'page'|'image'='page'){let u:URL;try{u=new URL(value);}catch{throw Error('Usa una ficha HTML oficial de Truper.');}if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||!(kind==='image'?/^\/media\/import\/imagenes\/[A-Za-z0-9_%+().-]+\.(?:jpg|png|webp)$/i.test(u.pathname):u.pathname.startsWith('/ficha_tecnica/')))throw Error('Solo se permiten fichas e imágenes oficiales de Truper.');if(kind==='image'&&(/%2f|%5c|%2e/i.test(u.pathname)||u.search))throw Error('Imagen oficial no válida.');u.hash='';return u.href;}
 export function parseTruperProduct(html:string,code:string,source:string){
@@ -74,7 +74,7 @@ export function truperSearchLinks(html:string,code:string,base:string){
  for(const m of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))add(m[1],m[2],m.index||0);
  return links.sort((a,b)=>b.score-a.score).slice(0,3).map(l=>l.url);
 }
-export async function fetchTruperProduct(code:string,source='',includeDetails=false):Promise<TruperResult>{
+export async function fetchTruperProduct(code:string,source='',mode:'exhibitor'|'preview'|'download'='exhibitor'):Promise<TruperResult>{
  if(!/^\d{4,8}$/.test(code))throw Error('Escribe un código numérico de Truper.');
  if(source){const u=new URL(source);if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port)throw Error('Solo se permiten fichas oficiales de Truper.');}
  const signal=AbortSignal.timeout(25000);let cookies='';
@@ -90,9 +90,18 @@ export async function fetchTruperProduct(code:string,source='',includeDetails=fa
   if(!parsed){const candidates=truperSearchLinks(doc.html,code,doc.url);for(const link of candidates){const candidate=await page(link);try{parsed=parseTruperProduct(candidate.html,code,candidate.url);doc=candidate;break;}catch{}}if(!parsed)throw Error('La búsqueda no logró resolver una ficha para ese código. Esto no significa que no exista: pega su liga oficial para consultarla directamente.');}
 
  }
+ if(mode==='preview'){
+  return {
+   product:parsed.product,imageDataUrl:'',drawingDataUrl:'',warnings:[],
+   details:parseTruperDetails(doc.html,doc.url),photoURL:parsed.imageURL,drawingURL:parsed.drawingURL,
+   previewURL:'https://www.truper.com/admin/images/ch/'+code+'.jpg'
+  };
+ }
  const warnings:string[]=[];
- async function image(url:string){if(!url)return '';try{const {r}=await request(url,{},'image'),b=await bytes(r,includeDetails?10000000:4000000);const mime=b[0]===255&&b[1]===216&&b[2]===255?'image/jpeg':[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)?'image/png':new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP'?'image/webp':'';if(!mime)throw Error('No es una imagen compatible.');let binary='';for(let i=0;i<b.length;i+=32768)binary+=String.fromCharCode(...b.subarray(i,i+32768));return 'data:'+mime+';base64,'+btoa(binary);}catch{warnings.push('No se pudo descargar una imagen oficial. Puedes incorporarla manualmente.');return '';}}
- const imageDataUrl=await image(parsed.imageURL),drawingDataUrl=await image(parsed.drawingURL);
+ async function image(url:string){if(!url)return '';try{const {r}=await request(url,{},'image'),b=await bytes(r,mode==='download'?10000000:4000000);const mime=b[0]===255&&b[1]===216&&b[2]===255?'image/jpeg':[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)?'image/png':new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP'?'image/webp':'';if(!mime)throw Error('No es una imagen compatible.');let binary='';for(let i=0;i<b.length;i+=32768)binary+=String.fromCharCode(...b.subarray(i,i+32768));return 'data:'+mime+';base64,'+btoa(binary);}catch{warnings.push('No se pudo descargar una imagen oficial. Puedes incorporarla manualmente.');return '';}}
+ const imageDataUrl=await image(parsed.imageURL);
+ if(mode==='download')return {product:parsed.product,imageDataUrl,drawingDataUrl:'',warnings};
+ const drawingDataUrl=await image(parsed.drawingURL);
  if(!parsed.product.dimensions)warnings.push(drawingDataUrl?'Las medidas están en la imagen oficial adjunta; la tabla no las incluye en texto. Captura sus valores si los necesitas como datos editables.':'No se pudieron extraer medidas de la tabla. Revisa las imágenes y la ficha oficial antes de marcarlas como pendientes.');if(!parsed.product.installation)warnings.push('La ficha no publica una medida de corte identificable. No usar la medida exterior como perforación.');if(!imageDataUrl)warnings.push('Fotografía de producto pendiente.');if(!drawingDataUrl)warnings.push('Sin imagen de dimensiones disponible; se mostrará la ficha visual con los datos publicados.');
- return {product:parsed.product,imageDataUrl,drawingDataUrl,warnings,...(includeDetails?{details:parseTruperDetails(doc.html,doc.url)}:{})};
+ return {product:parsed.product,imageDataUrl,drawingDataUrl,warnings};
 }

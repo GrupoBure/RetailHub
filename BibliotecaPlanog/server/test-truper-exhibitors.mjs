@@ -21,10 +21,19 @@ globalThis.fetch=async(input,init={})=>{const u=new URL(input);calls.push({url:u
 let r=await m.fetchTruperProduct('12345',url);assert.equal(r.product.code,'12345');assert.match(r.imageDataUrl,/^data:image\/jpeg;base64,/);assert.equal(r.warnings.length,0);assert.equal(calls.length,3);
 calls=[];mode='search';r=await m.fetchTruperProduct('54321');assert.equal(r.product.code,'54321');assert.equal(r.product.source,'https://www.truper.com/ficha_tecnica/Nuevo.html');assert.ok(calls.some(c=>c.method==='POST'));assert.ok(calls.some(c=>c.headers.Cookie==='public_session=demo'));
 assert.equal(r.details,undefined);
-r=await m.fetchTruperProduct('54321','',true);
+calls=[];
+r=await m.fetchTruperProduct('54321','','preview');
 assert.equal(r.details.sections[0].title,'Especificaciones');
 assert.deepEqual(r.details.sections[0].rows[0],['Diámetro exterior','12 cm']);
-assert.deepEqual(Buffer.from(r.imageDataUrl.split(',')[1],'base64'),Buffer.from(jpeg));
+assert.equal(r.imageDataUrl,'');
+assert.equal(r.drawingDataUrl,'');
+assert.equal(r.previewURL,'https://www.truper.com/admin/images/ch/54321.jpg');
+assert.ok(r.photoURL.endsWith('/TEST-1.jpg'));
+assert.ok(!calls.some(call=>call.url.includes('/media/')));
+calls=[];
+const photo=await m.fetchTruperProduct('54321',r.product.source,'download');
+assert.deepEqual(Buffer.from(photo.imageDataUrl.split(',')[1],'base64'),Buffer.from(jpeg));
+assert.deepEqual(calls.filter(call=>call.url.includes('/media/')).map(call=>call.url),[r.photoURL]);
 const details=m.parseTruperDetails(`
  <div class="especs_margen"><p>Cuerpo met&aacute;lico</p></div>
  <p class="text_fabricado">Hecho en México</p>

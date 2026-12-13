@@ -9,13 +9,17 @@ type Props={
  available:boolean;
 };
 const imageTypes:Record<string,string>={jpeg:'jpg',png:'png',webp:'webp'};
+type SavePicker=(options:{suggestedName:string})=>Promise<{
+ createWritable:()=>Promise<{write:(blob:Blob)=>Promise<void>;close:()=>Promise<void>;abort:()=>Promise<void>}>;
+}>;
 
 export default function TruperImages({api,storeId,available}:Props){
  const [code,setCode]=useState(''),[source,setSource]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [result,setResult]=useState<TruperResult|null>(null);
  const request=useRef<AbortController|null>(null);
- const [resolution,setResolution]=useState('');
+ const [previewFailed,setPreviewFailed]=useState(false);
+ const [downloading,setDownloading]=useState(false);
  useEffect(()=>()=>request.current?.abort(),[]);
 
  async function search(event:FormEvent){
@@ -26,10 +30,10 @@ export default function TruperImages({api,storeId,available}:Props){
   const controller=new AbortController();
   request.current=controller;
   setBusy(true);setError('');setResult(null);
-  setResolution('');
+  setPreviewFailed(false);
   try{
-   const response=await api('exhibitors/truper?store='+encodeURIComponent(storeId),{
-    method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim(),includeDetails:true})
+   const response=await api('exhibitors/truper-catalog?store='+encodeURIComponent(storeId),{
+    method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim(),mode:'preview'})
    });
    if(controller.signal.aborted)return;
    if(response.product.code!==productCode)throw Error('La ficha recibida corresponde a otro código.');
@@ -42,16 +46,59 @@ export default function TruperImages({api,storeId,available}:Props){
   }
  }
 
+ async function download(){
+  if(!result?.photoURL||!storeId||request.current)return;
+  const {product,photoURL}=result;
+  const controller=new AbortController();
+  request.current=controller;
+  setError('');setDownloading(true);
+  try{
+   const picker=(window as Window&{showSaveFilePicker?:SavePicker}).showSaveFilePicker;
+   const extension=new URL(photoURL).pathname.split('.').pop()?.toLowerCase()||'jpg';
+   const handle=picker?await picker.call(window,{suggestedName:`${product.code}.${extension}`}):null;
+   if(controller.signal.aborted)return;
+   const response=await api('exhibitors/truper-catalog?store='+encodeURIComponent(storeId),{
+    method:'POST',signal:controller.signal,body:JSON.stringify({code:product.code,source:product.source,mode:'download'})
+   });
+   if(controller.signal.aborted)return;
+   if(response.product.code!==product.code)throw Error('La foto recibida corresponde a otro código.');
+   const format=response.imageDataUrl.match(/^data:image\/(jpeg|png|webp);base64,/)?.[1];
+   if(!format)throw Error('No se pudo obtener la foto original de Truper.');
+   if(handle){
+    const blob=await fetch(response.imageDataUrl,{signal:controller.signal}).then(file=>file.blob());
+    const writer=await handle.createWritable();
+    try{
+     await writer.write(blob);
+     await writer.close();
+    }catch(error){
+     await writer.abort().catch(()=>{});
+     throw error;
+    }
+   }else{
+    const link=document.createElement('a');
+    link.href=response.imageDataUrl;
+    link.download=`${product.code}.${imageTypes[format]}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+   }
+  }catch(error){
+   if(!controller.signal.aborted&&(error as Error).name!=='AbortError')setError((error as Error).message);
+  }finally{
+   request.current=null;
+   if(!controller.signal.aborted)setDownloading(false);
+  }
+ }
+
  const product=result?.product;
- const format=result?.imageDataUrl.match(/^data:image\/(jpeg|png|webp);base64,/)?.[1];
  const details=result?.details;
  const hasSpecs=details?.sections.some(section=>section.title==='Especificaciones'&&section.rows.length);
 
  return <section className="panel truper-images" aria-label="Imágenes Truper">
   <form onSubmit={search} className="truper-images-form">
-   <label>Código Truper<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} placeholder="Ej. 45568" required disabled={busy}/></label>
-   <label>Liga de ficha oficial (opcional)<input type="url" value={source} onChange={e=>setSource(e.target.value)} maxLength={1500} placeholder="https://www.truper.com/ficha_tecnica/…" disabled={busy}/></label>
-   <button className="primary" disabled={busy||!available||!storeId}><Search size={17}/>Buscar producto</button>
+   <label>Código Truper<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} placeholder="Ej. 45568" required disabled={busy||downloading}/></label>
+   <label>Liga de ficha oficial (opcional)<input type="url" value={source} onChange={e=>setSource(e.target.value)} maxLength={1500} placeholder="https://www.truper.com/ficha_tecnica/…" disabled={busy||downloading}/></label>
+   <button className="primary" disabled={busy||downloading||!available||!storeId}><Search size={17}/>Buscar producto</button>
   </form>
   {!available&&<p>La consulta de Truper no está disponible.</p>}
   {available&&!storeId&&<p>Se necesita una tienda activa para consultar el catálogo.</p>}
@@ -61,22 +108,16 @@ export default function TruperImages({api,storeId,available}:Props){
    <h2>{product.description}</h2>
    <div className="truper-images-results">
     <div>
-     {format?<figure>
-      <figcaption>Foto original{resolution&&` · ${resolution} px`}</figcaption>
+     {result.previewURL&&!previewFailed?<figure>
+      <figcaption>Vista previa</figcaption>
       <div className="truper-image-preview">
-       <img src={result.imageDataUrl} alt={product.description} onLoad={event=>{
-        const {naturalWidth,naturalHeight}=event.currentTarget;
-        setResolution(`${naturalWidth} × ${naturalHeight}`);
-       }}/>
+       <img src={result.previewURL} alt={product.description} onError={()=>setPreviewFailed(true)}/>
       </div>
-      <a className="primary truper-image-download" href={result.imageDataUrl} download={`${product.code}.${imageTypes[format]}`}>
-       <Download size={17}/>Descargar foto original
-      </a>
-     </figure>:<p role="status">La foto original no está disponible para esta consulta.</p>}
-     {result.drawingDataUrl&&<figure className="truper-image-download">
-      <figcaption>Dibujo de la ficha</figcaption>
-      <div className="truper-image-preview"><img src={result.drawingDataUrl} alt={`Dibujo técnico de ${product.description}`}/></div>
-     </figure>}
+     </figure>:<p role="status">Vista previa no disponible.</p>}
+     {result.photoURL&&<button type="button" className="primary truper-image-download" onClick={download} disabled={downloading}>
+      <Download size={17}/>{downloading?'Preparando descarga…':'Descargar foto original'}
+     </button>}
+     {result.drawingURL&&<p><a href={result.drawingURL} target="_blank" rel="noreferrer">Abrir imagen técnica de la ficha</a></p>}
     </div>
     <div className="truper-product-details">
      <dl><dt>Código</dt><dd>{product.code}</dd><dt>Clave</dt><dd>{product.key}</dd>
