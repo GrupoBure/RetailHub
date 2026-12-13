@@ -20,6 +20,34 @@ let calls=[],mode='direct';const jpeg=new Uint8Array([255,216,255,224]);
 globalThis.fetch=async(input,init={})=>{const u=new URL(input);calls.push({url:u.href,method:init.method||'GET',body:init.body,headers:init.headers});assert.equal(init.redirect,'manual');assert.ok(['www.truper.com','truper.com'].includes(u.hostname));if(mode==='redirect')return new Response(null,{status:302,headers:{location:'https://127.0.0.1/private'}});if(mode==='blocked')return new Response('Forbidden',{status:403});if(u.pathname.startsWith('/media/'))return mode==='bad-image'?new Response('<svg/>',{headers:{'Content-Type':'image/jpeg'}}):new Response(jpeg,{headers:{'Content-Type':'image/jpeg'}});if(u.pathname.endsWith('/search')&&mode==='official-row'){assert.equal(new URLSearchParams(init.body).get('buscador'),'46625');return new Response(officialRows,{headers:{'Content-Type':'text/html'}});}if(mode==='official-row'&&u.href===officialTarget)return new Response(html('46625'),{headers:{'Content-Type':'text/html'}});if(u.pathname.endsWith('/search')){assert.equal(init.method,'POST');assert.equal(new URLSearchParams(init.body).get('buscador'),'54321');return new Response('<a href="/ficha_tecnica/Nuevo.html">Luminario</a><span>54321</span>',{headers:{'Content-Type':'text/html'}});}if(mode==='classic')return new Response(classic,{headers:{'Content-Type':'text/html'}});const body=mode==='search'&&u.pathname.endsWith('Nuevo.html')?html('54321'):html();return new Response(body,{headers:{'Content-Type':'text/html','set-cookie':'public_session=demo; Path=/; Secure'}});};
 let r=await m.fetchTruperProduct('12345',url);assert.equal(r.product.code,'12345');assert.match(r.imageDataUrl,/^data:image\/jpeg;base64,/);assert.equal(r.warnings.length,0);assert.equal(calls.length,3);
 calls=[];mode='search';r=await m.fetchTruperProduct('54321');assert.equal(r.product.code,'54321');assert.equal(r.product.source,'https://www.truper.com/ficha_tecnica/Nuevo.html');assert.ok(calls.some(c=>c.method==='POST'));assert.ok(calls.some(c=>c.headers.Cookie==='public_session=demo'));
+assert.equal(r.details,undefined);
+calls=[];
+r=await m.fetchTruperProduct('54321','','preview');
+assert.equal(r.details.sections[0].title,'Especificaciones');
+assert.deepEqual(r.details.sections[0].rows[0],['Diámetro exterior','12 cm']);
+assert.equal(r.imageDataUrl,'');
+assert.equal(r.drawingDataUrl,'');
+assert.equal(r.previewURL,'https://www.truper.com/admin/images/ch/54321.jpg');
+assert.ok(r.photoURL.endsWith('/TEST-1.jpg'));
+assert.ok(!calls.some(call=>call.url.includes('/media/')));
+calls=[];
+const photo=await m.fetchTruperProduct('54321',r.product.source,'download');
+assert.deepEqual(Buffer.from(photo.imageDataUrl.split(',')[1],'base64'),Buffer.from(jpeg));
+assert.deepEqual(calls.filter(call=>call.url.includes('/media/')).map(call=>call.url),[r.photoURL]);
+const details=m.parseTruperDetails(`
+ <div class="especs_margen"><p>Cuerpo met&aacute;lico</p></div>
+ <p class="text_fabricado">Hecho en México</p>
+ <a href="__DIR__/../../../admin/descargables/manual/manual.pdf">Manual</a>
+ <a href="https://example.org/admin/descargables/manual/no.pdf">Enlace externo</a>
+ <div id="fill-tabpanel-2"><table><tr><th><img src="/admin/images/vinietas/GAR-1.svg"></th><td>Garantía</td></tr></table></div>
+ <div id="fill-tabpanel-3"><table><tr><th>Máster</th><td>24</td></tr></table></div>
+ <div id="mobile"><table><tr><td>Contenido duplicado</td></tr></table></div>
+`,url);
+assert.deepEqual(details.features,['Cuerpo metálico']);
+assert.equal(details.origin,'Hecho en México');
+assert.deepEqual(details.links,[{label:'Manual',url:'https://www.truper.com/admin/descargables/manual/manual.pdf'}]);
+assert.deepEqual(details.sections[0].icons,['https://www.truper.com/admin/images/vinietas/GAR-1.svg']);
+assert.deepEqual(details.sections[1].rows,[['Máster','24']]);
 const hits=m.truperSearchLinks('<a href="/ficha_tecnica/Incorrecto.html?code=11111">54321</a><a href="__DIR__/../../../ficha_tecnica/Nuevo.html">Luminario esférico</a><span>Código 54321</span>','54321','https://www.truper.com/ficha_tecnica/search');assert.deepEqual(hits,['https://www.truper.com/ficha_tecnica/Nuevo.html']);
 await assert.rejects(m.fetchTruperProduct('54321',url),/La liga indica/);
 calls=[];mode='official-row';r=await m.fetchTruperProduct('46625');assert.equal(r.product.code,'46625');assert.equal(r.product.source,officialTarget);assert.ok(calls.some(c=>c.method==='POST'&&new URLSearchParams(c.body).get('buscador')==='46625'));assert.ok(calls.some(c=>c.url===officialTarget));
