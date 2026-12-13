@@ -71,7 +71,8 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
+const canUseTruperCatalog=(u:any)=>u.app_metadata?.role==='admin'||u.app_metadata?.truper_catalog_access===true;
+export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),truper_catalog_access:canUseTruperCatalog(u),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
 export {email};
@@ -1059,14 +1060,24 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  return json({dataUrl:'data:'+mime+';base64,'+btoa(binary)});
 }
 
+async function truperLookup(r:Request,catalog=false){
+ const b=await bodyJSON(r);
+ if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');
+ try{
+  return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||'',catalog?(b.mode==='download'?'download':'preview'):'exhibitor'));
+ }catch(e){
+  throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);
+ }
+}
+
 async function exhibitRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
  const store=await requireStore(query.get('store'),user,'exhibitors'),admin=user.app_metadata.role==='admin';
  const canEdit=admin||exhibitEditStoreIds(user).includes(store.id);
- if(p.length===2&&['truper','truper-catalog'].includes(p[1])&&method==='POST'){
-  const catalog=p[1]==='truper-catalog';
-  if(!canEdit||(catalog&&!admin))membership(user,true);
-  const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');try{return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||'',catalog?(b.mode==='download'?'download':'preview'):'exhibitor'));}catch(e){throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);}}
+ if(p.length===2&&p[1]==='truper'&&method==='POST'){
+  if(!canEdit)membership(user,true);
+  return await truperLookup(r);
+ }
  const root=await exhibitRoot(store);
  if(p.length===1&&method==='GET'){
   let listing:any;const cursor=query.get('cursor');
@@ -1228,7 +1239,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1287,6 +1298,10 @@ async function handleRequest(r:Request){
  if(p[0]==='graphics')return await graphicsRoutes(r,p,user);
  if(p[0]==='accessories')return await accessoryRoutes(r,p,user);
  if(p[0]==='mounting')return await mountingRoutes(r,p,user);
+ if(route==='truper-catalog'&&method==='POST'){
+  if(!canUseTruperCatalog(user))throw new PortalError(403,'No tienes acceso a Imágenes Truper.');
+  return await truperLookup(r,true);
+ }
  if(p[0]==='exhibitors')return await exhibitRoutes(r,p,user);
  if(route==='me'&&method==='GET')return json({user:safeUser(user)});
  if(route==='activity/heartbeat'&&method==='POST')return json({recorded:await activityRecord(bearer(r),user,(r.body?await bodyJSON(r):{}).active===true?'pulse':'idle')});
@@ -1525,8 +1540,8 @@ async function handleRequest(r:Request){
  let all:any[]=[];for(let page=1;page<=20;page++){const d=await supa('/auth/v1/admin/users?page='+page+'&per_page=100');all.push(...d.users);if(d.users.length<100)break;}
  return json({users:all.filter(u=>u.app_metadata?.rh_portal).map(safeUser)});}
  if(route==='users'&&method==='POST'){
- const b:any=await bodyJSON(r);const assignedStores=await validateStoreIds(b.store_ids??[]);const quotePermissions=await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
- const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':'reader',disabled:false,graphics_access:b.graphics_access===true||b.graphics_manage===true,graphics_manage:b.graphics_manage===true,...quotePermissions,exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids??[]),store_ids:assignedStores}})});
+ const b:any=await bodyJSON(r);if(b.truper_catalog_access!==undefined&&typeof b.truper_catalog_access!=='boolean')throw new PortalError(400,'Permiso de Imágenes Truper no válido.');const assignedStores=await validateStoreIds(b.store_ids??[]);const quotePermissions=await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
+ const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':'reader',disabled:false,graphics_access:b.graphics_access===true||b.graphics_manage===true,graphics_manage:b.graphics_manage===true,truper_catalog_access:b.truper_catalog_access===true,...quotePermissions,exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids??[]),store_ids:assignedStores}})});
  return json({user:safeUser(u)},201);}
  if(p[0]==='users'&&p.length===2&&(method==='PATCH'||method==='DELETE')){
  if(!/^[a-f0-9-]{36}$/.test(p[1]))throw new PortalError(404,'Usuario no encontrado.');
@@ -1544,6 +1559,10 @@ async function handleRequest(r:Request){
  if(b.store_ids!==undefined)changes.app_metadata={...target.app_metadata,store_ids:await validateStoreIds(b.store_ids)};
  if(b.quote_view_store_ids!==undefined||b.quote_approve_store_ids!==undefined||b.quote_approval!==undefined){changes.app_metadata={...(changes.app_metadata||target.app_metadata),...await validateQuotePermissions(b,target.app_metadata)};}
  if(b.exhibit_store_ids!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids)};
+ if(b.truper_catalog_access!==undefined){
+  if(typeof b.truper_catalog_access!=='boolean')throw new PortalError(400,'Permiso de Imágenes Truper no válido.');
+  changes.app_metadata={...(changes.app_metadata||target.app_metadata),truper_catalog_access:b.truper_catalog_access};
+ }
  if(b.graphics_access!==undefined){if(typeof b.graphics_access!=='boolean')throw new PortalError(400,'Permiso de Gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_access:b.graphics_access,...(!b.graphics_access?{graphics_manage:false}:{})};}
  if(b.graphics_manage!==undefined){if(typeof b.graphics_manage!=='boolean')throw new PortalError(400,'Permiso de administración de gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_manage:b.graphics_manage,...(b.graphics_manage?{graphics_access:true}:{})};}
  if(typeof b.enabled==='boolean'||b.role!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),...(typeof b.enabled==='boolean'?{disabled:!b.enabled}:{}),...(b.role!==undefined?{role:b.role}:{})};

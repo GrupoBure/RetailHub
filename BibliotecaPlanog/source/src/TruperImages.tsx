@@ -5,7 +5,6 @@ import './truper-images.css';
 
 type Props={
  api:(path:string,init?:RequestInit)=>Promise<TruperResult>;
- storeId?:string;
  available:boolean;
 };
 const imageTypes:Record<string,string>={jpeg:'jpg',png:'png',webp:'webp'};
@@ -13,7 +12,7 @@ type SavePicker=(options:{suggestedName:string})=>Promise<{
  createWritable:()=>Promise<{write:(blob:Blob)=>Promise<void>;close:()=>Promise<void>;abort:()=>Promise<void>}>;
 }>;
 
-export default function TruperImages({api,storeId,available}:Props){
+export default function TruperImages({api,available}:Props){
  const [code,setCode]=useState(''),[source,setSource]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [result,setResult]=useState<TruperResult|null>(null);
@@ -26,7 +25,7 @@ export default function TruperImages({api,storeId,available}:Props){
 
  async function search(event:FormEvent){
   event.preventDefault();
-  if(!storeId||!available||request.current)return;
+  if(!available||request.current)return;
   const productCode=code.trim();
   if(!/^\d{4,8}$/.test(productCode)){setError('Escribe un código Truper de 4 a 8 dígitos.');return;}
   const controller=new AbortController();
@@ -35,7 +34,7 @@ export default function TruperImages({api,storeId,available}:Props){
   setPreviewFailed(false);
   setCopyStatus('');
   try{
-   const response=await api('exhibitors/truper-catalog?store='+encodeURIComponent(storeId),{
+   const response=await api('truper-catalog',{
     method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim(),mode:'preview'})
    });
    if(controller.signal.aborted)return;
@@ -50,7 +49,7 @@ export default function TruperImages({api,storeId,available}:Props){
  }
 
  async function download(){
-  if(!result?.photoURL||!storeId||request.current)return;
+  if(!result?.photoURL||request.current)return;
   const {product,photoURL}=result;
   const controller=new AbortController();
   request.current=controller;
@@ -60,7 +59,7 @@ export default function TruperImages({api,storeId,available}:Props){
    const extension=new URL(photoURL).pathname.split('.').pop()?.toLowerCase()||'jpg';
    const handle=picker?await picker.call(window,{suggestedName:`${product.code}.${extension}`}):null;
    if(controller.signal.aborted)return;
-   const response=await api('exhibitors/truper-catalog?store='+encodeURIComponent(storeId),{
+   const response=await api('truper-catalog',{
     method:'POST',signal:controller.signal,body:JSON.stringify({code:product.code,source:product.source,mode:'download'})
    });
    if(controller.signal.aborted)return;
@@ -112,10 +111,9 @@ export default function TruperImages({api,storeId,available}:Props){
   <form onSubmit={search} className="truper-images-form">
    <label>Código Truper<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} placeholder="Ej. 45568" required disabled={busy||downloading}/></label>
    <label>Liga de ficha oficial (opcional)<input type="url" value={source} onChange={e=>setSource(e.target.value)} maxLength={1500} placeholder="https://www.truper.com/ficha_tecnica/…" disabled={busy||downloading}/></label>
-   <button className="primary" disabled={busy||downloading||!available||!storeId}><Search size={17}/>Buscar producto</button>
+   <button className="primary" disabled={busy||downloading||!available}><Search size={17}/>Buscar producto</button>
   </form>
   {!available&&<p>La consulta de Truper no está disponible.</p>}
-  {available&&!storeId&&<p>Se necesita una tienda activa para consultar el catálogo.</p>}
   {busy&&<p role="status">Consultando el catálogo de Truper…</p>}
   {error&&<p className="error-banner" role="alert">{error}</p>}
   {result&&product&&<>

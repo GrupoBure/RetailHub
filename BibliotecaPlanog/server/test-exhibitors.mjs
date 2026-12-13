@@ -13,14 +13,14 @@ for(const zone of [{x:-.1,y:0,w:.2,h:.2},{x:.9,y:0,w:.2,h:.2},{x:0,y:0,w:NaN,h:.
 for(const source of ['javascript:alert(1)','https://truper.com.evil.test/x','http://www.truper.com/x','https://user@www.truper.com/x'])assert.throws(()=>m.validateExhibit({...data,products:[{...data.products[0],source}]}));
 assert.throws(()=>m.validateExhibit({...data,products:[...data.products,...data.products]}));assert.throws(()=>m.validateExhibit({...data,photo:'../../photo.svg'}));assert.throws(()=>m.validateExhibit({...data,published:true,photo:''}));
 assert.deepEqual(m.zoneFromDrag({x:.5,y:.6},{x:.1,y:.2}),{x:.1,y:.2,w:.4,h:.39999999999999997});assert.equal(m.zoneFromDrag({x:0,y:0},{x:.001,y:.001}),null);
-let role='admin',grants=[],enabled=true,active=true,handler,version=0;const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo']),root='/Retail Hub/Portal/Demo/exhibidores';
+let role='admin',grants=[],catalogGrant=false,enabled=true,active=true,handler,version=0;const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo']),root='/Retail Hub/Portal/Demo/exhibidores';
 const meta=(path,bytes)=>({'.tag':'file',name:path.split('/').at(-1),path_lower:path.toLowerCase(),path_display:path,id:path,rev:'rev'+(++version),size:bytes.length,server_modified:'2026-11-01T00:00:00Z'});
 const reply=(d,status=200)=>new Response(JSON.stringify(d),{status});
 globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://demo.supabase.co',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'service',DROPBOX_APP_KEY:'key',DROPBOX_APP_SECRET:'secret',DROPBOX_REFRESH_TOKEN:'refresh'})[k]},serve:fn=>handler=fn};
 const server=read('./retailhub-api.ts');assert.ok(server.includes(model.trim()));assert.ok(server.includes(wire.trim()));await import(uri(server));
 globalThis.fetch=async(url,init={})=>{
  const u=new URL(url),b=typeof init.body==='string'?JSON.parse(init.body):null;
- if(u.pathname==='/auth/v1/user')return reply({id:uid,app_metadata:{rh_portal:true,role,disabled:!enabled,store_ids:[sid],exhibit_store_ids:grants}});
+ if(u.pathname==='/auth/v1/user')return reply({id:uid,app_metadata:{rh_portal:true,role,disabled:!enabled,store_ids:[sid],exhibit_store_ids:grants,truper_catalog_access:catalogGrant}});
  if(u.pathname==='/rest/v1/rh_stores')return reply(active?[{id:sid,name:'Demo',enabled:true,dropbox_id:'/Retail Hub/Portal/Demo'}]:[]);
  if(u.hostname==='www.truper.com')return new Response('<span>Código: <strong>12345</strong></span><span>Clave: <strong>TEST</strong></span><h1>Artículo exacto</h1><table id="espec"><tr><td>Alto</td><td>3 cm</td></tr></table>',{headers:{'Content-Type':'text/html'}});
  if(u.pathname==='/oauth2/token')return reply({access_token:'dropbox',expires_in:3600});
@@ -56,6 +56,25 @@ await check('direct image delivery checks grants and returns only a Dropbox link
 await check('stale updates cannot overwrite newer data; unreferenced media is denied',async()=>{assert.equal((await request('/'+saved.id,'PATCH',{revision:'stale',data})).status,409);assert.equal((await request('/'+saved.id+'/assets/33333333-3333-4333-8333-333333333333.png')).status,404);});
 await check('reader writes, disabled sessions and revoked grants are denied immediately',async()=>{role='reader';for(const [p,method]of [['/'+saved.id,'PATCH'],['/'+saved.id,'DELETE'],['/assets','POST'],['/truper','POST']])assert.equal((await request(p,method,{revision:saved.revision,data})).status,403);grants=[];assert.equal((await request('/'+saved.id)).status,404);grants=[sid];enabled=false;assert.equal((await request('/'+saved.id)).status,403);enabled=true;active=false;assert.equal((await request('/'+saved.id)).status,404);active=true;role='admin';});
 await check('Truper lookup is administrator-only and does not write Dropbox files or records',async()=>{const count=files.size;const r=await request('/truper','POST',{code:'12345',source:'https://www.truper.com/ficha_tecnica/Test.html?code=12345'});assert.equal(r.status,200);assert.equal((await r.json()).product.code,'12345');assert.equal(files.size,count);assert.equal((await request('/truper','POST',{code:'12345',source:'https://evil.test/ficha_tecnica/Test.html'})).status,422);});
+await check('Truper catalog permission covers preview and download independently of store grants',async()=>{
+ const lookup=(mode)=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/truper-catalog',{
+  method:'POST',headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':'application/json'},
+  body:JSON.stringify({code:'12345',source:'https://www.truper.com/ficha_tecnica/Test.html?code=12345',mode})
+ }));
+ assert.equal((await lookup('preview')).status,200);
+ role='reader';grants=[];
+ assert.equal((await lookup('preview')).status,403);
+ assert.equal((await lookup('download')).status,403);
+ catalogGrant=true;
+ assert.equal((await lookup('preview')).status,200);
+ assert.equal((await lookup('download')).status,200);
+ assert.equal((await request('/truper','POST',{code:'12345'})).status,404);
+ catalogGrant=false;
+ assert.equal((await lookup('preview')).status,403);
+ enabled=false;catalogGrant=true;
+ assert.equal((await lookup('download')).status,403);
+ enabled=true;catalogGrant=false;role='admin';grants=[sid];
+});
 await check('only actual raster images upload; SVG and oversized/invalid formats are rejected',async()=>{assert.equal((await request('/assets','POST',{dataUrl:'data:image/svg+xml;base64,PHN2Zz4='})).status,400);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,SGVsbG8='})).status,400);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,'+Buffer.from(image).toString('base64')})).status,201);});
 await check('10 MB images upload and read back; one byte above the limit is rejected',async()=>{const payload=Buffer.alloc(10000000);payload.set(image);const dataUrl='data:image/png;base64,'+payload.toString('base64');const upload=await request('/assets','POST',{dataUrl});assert.equal(upload.status,201);const {asset:large} = await upload.json();assert.equal(files.get(root+'/imagenes/'+large).bytes.length,10000000);const changed=await request('/'+saved.id,'PATCH',{revision:saved.revision,data:{...saved.data,photo:large}});assert.equal(changed.status,200);globalThis.saved=(await changed.json()).record;const download=await request('/'+saved.id+'/assets/'+large);assert.equal(download.status,200);assert.equal((await download.json()).dataUrl,dataUrl);const over=Buffer.alloc(10000001);over.set(image);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,'+over.toString('base64')})).status,413);});
 await check('binary uploads preserve original bytes, enforce 10 MB and stay admin-only',async()=>{const raw=new Uint8Array(10000000);raw.set(image);const init=w.exhibitImageRequest('',true,new Blob([raw],{type:'image/png'}));assert.ok(init.body instanceof Blob);assert.equal(init.headers['Content-Type'],'image/png');const req=()=>new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid,{...init,headers:{...init.headers,authorization:'Bearer test',origin:'https://retailhub.mx'}});role='reader';assert.equal((await handler(req())).status,403);role='admin';const r=await handler(req());assert.equal(r.status,201);const uploaded=(await r.json()).asset;assert.deepEqual(files.get(root+'/imagenes/'+uploaded).bytes,raw);const tooLarge=new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid,{method:'POST',headers:{'Content-Type':'image/png',authorization:'Bearer test',origin:'https://retailhub.mx'},body:new Uint8Array(10000001)});assert.equal((await handler(tooLarge)).status,413);const base64='data:image/png;base64,'+Buffer.from(image).toString('base64'),binaryInit=w.exhibitImageRequest(base64,true);assert.deepEqual(new Uint8Array(await binaryInit.body.arrayBuffer()),image);assert.equal(typeof w.exhibitImageRequest(base64,false).body,'string');});
