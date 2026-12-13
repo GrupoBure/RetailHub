@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Download,Search} from 'lucide-react';
+import {Copy,Download,Search} from 'lucide-react';
 import type {TruperResult} from './truper-product';
 import './truper-images.css';
 
@@ -20,6 +20,8 @@ export default function TruperImages({api,storeId,available}:Props){
  const request=useRef<AbortController|null>(null);
  const [previewFailed,setPreviewFailed]=useState(false);
  const [downloading,setDownloading]=useState(false);
+ const [copyStatus,setCopyStatus]=useState('');
+ const productText=useRef<HTMLDivElement>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
 
  async function search(event:FormEvent){
@@ -31,6 +33,7 @@ export default function TruperImages({api,storeId,available}:Props){
   request.current=controller;
   setBusy(true);setError('');setResult(null);
   setPreviewFailed(false);
+  setCopyStatus('');
   try{
    const response=await api('exhibitors/truper-catalog?store='+encodeURIComponent(storeId),{
     method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim(),mode:'preview'})
@@ -90,6 +93,17 @@ export default function TruperImages({api,storeId,available}:Props){
   }
  }
 
+ async function copyProduct(){
+  const content=productText.current;
+  if(!content)return;
+  try{
+   await navigator.clipboard.writeText(content.innerText.trim());
+   if(productText.current===content)setCopyStatus('Información copiada.');
+  }catch{
+   if(productText.current===content)setCopyStatus('Selecciona el texto y presiona Ctrl+C.');
+  }
+ }
+
  const product=result?.product;
  const details=result?.details;
  const hasSpecs=details?.sections.some(section=>section.title==='Especificaciones'&&section.rows.length);
@@ -105,7 +119,6 @@ export default function TruperImages({api,storeId,available}:Props){
   {busy&&<p role="status">Consultando el catálogo de Truper…</p>}
   {error&&<p className="error-banner" role="alert">{error}</p>}
   {result&&product&&<>
-   <h2>{product.description}</h2>
    <div className="truper-images-results">
     <div>
      {result.previewURL&&!previewFailed?<figure>
@@ -119,27 +132,34 @@ export default function TruperImages({api,storeId,available}:Props){
      </button>}
      {result.drawingURL&&<p><a href={result.drawingURL} target="_blank" rel="noreferrer">Abrir imagen técnica de la ficha</a></p>}
     </div>
-    <div className="truper-product-details">
-     <dl><dt>Código</dt><dd>{product.code}</dd><dt>Clave</dt><dd>{product.key}</dd>
-      {product.brand&&<><dt>Marca</dt><dd>{product.brand}</dd></>}
-     </dl>
-     {!!details?.features.length&&<><h3>Características</h3><ul>{details.features.map(feature=><li key={feature}>{feature}</li>)}</ul></>}
-     {!hasSpecs&&!!product.specs.length&&<><h3>Especificaciones</h3><dl>{product.specs.map(({label,value})=>
-      <div key={JSON.stringify([label,value])}><dt>{label}</dt><dd>{value}</dd></div>
-     )}</dl></>}
-     {details?.sections.map(({title,rows,icons},index)=><section key={`${title}-${index}`}>
-      <h3>{title}</h3>
-      {!!rows.length&&<table><tbody>{rows.map(row=><tr key={JSON.stringify(row)}>
-       <th scope="row">{row[0]}</th>{row.slice(1).map((cell,column)=><td key={column}>{cell}</td>)}
-      </tr>)}</tbody></table>}
-      {!!icons.length&&<div className="truper-product-icons">{icons.map(icon=><img key={icon} src={icon} alt={new URL(icon).pathname.split('/').pop()?.replace(/\.svg$/i,'')} loading="lazy"/>)}</div>}
-     </section>)}
-     {details?.origin&&<p>{details.origin}</p>}
+    <section className="truper-product-details" aria-labelledby="truper-product-title">
+     <div className="truper-product-actions">
+      <button type="button" className="secondary" onClick={copyProduct}><Copy size={16}/>Copiar información</button>
+      {copyStatus&&<span role="status">{copyStatus}</span>}
+     </div>
+     <div ref={productText} className="truper-product-text">
+      <h2 id="truper-product-title">{product.description}</h2>
+      <dl><dt>Código</dt><dd>{product.code}</dd><dt>Clave</dt><dd>{product.key}</dd>
+       {product.brand&&<><dt>Marca</dt><dd>{product.brand}</dd></>}
+      </dl>
+      {!!details?.features.length&&<><h3>Características</h3><ul>{details.features.map(feature=><li key={feature}>{feature}</li>)}</ul></>}
+      {!hasSpecs&&!!product.specs.length&&<><h3>Especificaciones</h3><dl>{product.specs.map(({label,value})=>
+       <div key={JSON.stringify([label,value])}><dt>{label}</dt><dd>{value}</dd></div>
+      )}</dl></>}
+      {details?.sections.map(({title,rows,icons},index)=><section key={`${title}-${index}`}>
+       <h3>{title}</h3>
+       {!!rows.length&&<table><tbody>{rows.map(row=><tr key={JSON.stringify(row)}>
+        <th scope="row">{row[0]}</th>{row.slice(1).map((cell,column)=><td key={column}>{cell}</td>)}
+       </tr>)}</tbody></table>}
+       {!!icons.length&&<div className="truper-product-icons">{icons.map(icon=><img key={icon} src={icon} alt={new URL(icon).pathname.split('/').pop()?.replace(/\.svg$/i,'')} loading="lazy"/>)}</div>}
+      </section>)}
+      {details?.origin&&<p>{details.origin}</p>}
+     </div>
      <ul className="truper-product-links">
       <li><a href={product.source} target="_blank" rel="noreferrer">Abrir ficha oficial</a></li>
       {details?.links.map(link=><li key={link.url}><a href={link.url} target="_blank" rel="noreferrer">{link.label}</a></li>)}
      </ul>
-    </div>
+    </section>
    </div>
   </>}
  </section>;
