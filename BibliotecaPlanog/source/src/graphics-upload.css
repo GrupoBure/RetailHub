@@ -1,0 +1,49 @@
+.graphics-upload-toolbar,
+.graphics-upload-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.graphics-upload-toolbar {
+  margin-bottom: 14px;
+}
+
+.ex-notes.graphics-upload-form {
+  display: grid;
+  gap: 14px;
+  max-width: 680px;
+  margin: 0 0 16px;
+}
+
+.graphics-upload-form h2 {
+  margin: 0;
+}
+
+.graphics-upload-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.graphics-upload-fields[hidden] {
+  display: none;
+}
+
+.graphics-upload-form .graphics-upload-check {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 8px;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.graphics-upload-form .graphics-upload-check input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: 0 0 auto;
+  accent-color: var(--ex-green);
+}
+
