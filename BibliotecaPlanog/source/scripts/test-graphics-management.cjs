@@ -1,15 +1,44 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),assert=require('node:assert/strict'),ts=require('typescript');
 const source=fs.readFileSync(path.join(__dirname,'../../server/retailhub-api.ts'),'utf8');
 const code=ts.transpileModule(source+`\nexport const routesForTest=graphicsRoutes;export function configureGraphicsTest(m:any){dbx=m.dbx;content=m.content;setting=m.setting;seal=m.seal;unseal=m.unseal;supa=m.supa;} `,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-const env={exports:{},Deno:{env:{get:k=>k==='RH_DROPBOX_ROOT'?'/Retail Hub/Portal':undefined},serve:()=>{}},Request,Response,Headers,URL,URLSearchParams,TextEncoder,TextDecoder,AbortSignal,crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout};vm.createContext(env);vm.runInContext(code,env);const a=env.exports;
+const env={exports:{},require:(name)=>{assert.equal(name,'node:buffer');return require(name);},Deno:{env:{get:k=>k==='RH_DROPBOX_ROOT'?'/Retail Hub/Portal':undefined},serve:()=>{}},Request,Response,Headers,URL,URLSearchParams,TextEncoder,TextDecoder,AbortSignal,crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout};vm.createContext(env);vm.runInContext(code,env);const a=env.exports;
 const reader={id:'read',app_metadata:{rh_portal:true,role:'reader',graphics_access:true}},manager={id:'manager',app_metadata:{rh_portal:true,role:'reader',graphics_manage:true}},admin={id:'admin',app_metadata:{rh_portal:true,role:'admin'}};
 const root='/Retail Hub/Gráficos',folder='FT-Pruebas';let calls=[],ticket={},liveUser=reader,meta={'.tag':'file',id:'id:graphic',name:'prueba.jpg',path_display:root+'/'+folder+'/prueba.jpg',path_lower:(root+'/'+folder+'/prueba.jpg').toLowerCase(),rev:'r1',size:3};
-const mocks={setting:async()=>null,supa:async()=>liveUser,seal:async(type,v)=>{ticket={...v,type};return'ticket'},unseal:async(type)=>{assert.equal(ticket.type,type);return ticket},dbx:async(p,args)=>{calls.push({p,args});if(p==='files/get_metadata')return args.path===root+'/'+folder||args.path===(root+'/'+folder).toLowerCase()?{'.tag':'folder',path_display:root+'/'+folder,path_lower:(root+'/'+folder).toLowerCase()}:meta;if(p==='files/list_folder')return{entries:[],has_more:false};return{}},content:async(p,args,body)=>{calls.push({p,args,body});return new Response(JSON.stringify(p.endsWith('/start')?{session_id:'sid'}:meta))}};a.configureGraphicsTest(mocks);
+const mocks={setting:async()=>null,supa:async(p)=>p==='/rest/v1/rpc/rh_record_graphic_metadata'?[]:liveUser,seal:async(type,v)=>{ticket={...v,type};return'ticket'},unseal:async(type)=>{assert.equal(ticket.type,type);return ticket},dbx:async(p,args)=>{calls.push({p,args});if(p==='files/get_metadata')return args.path===root+'/'+folder||args.path===(root+'/'+folder).toLowerCase()?{'.tag':'folder',path_display:root+'/'+folder,path_lower:(root+'/'+folder).toLowerCase()}:meta;if(p==='files/list_folder')return{entries:[],has_more:false};return{}},content:async(p,args,body)=>{calls.push({p,args,body});return new Response(JSON.stringify(p.endsWith('/start')?{session_id:'sid'}:meta))}};a.configureGraphicsTest(mocks);
 function request(p,method='POST',body={},headers={}){return new Request('https://example.test/functions/v1/retailhub-api/'+p,{method,headers:{authorization:'Bearer test','content-type':'application/json',...headers},...(method==='GET'?{}:{body:body instanceof Uint8Array?body:JSON.stringify(body)})})}
 const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'),u);
 (async()=>{
  for(const [p,m,b]of[['graphics/group','PATCH',{group:folder,label:'x'}],['graphics/spec','PATCH',{}],['graphics/id:graphic','DELETE',{}],['graphics/upload/start','POST',{}],['graphics/upload/chunk','POST',{}],['graphics/upload/finish','POST',{}]]){calls=[];await assert.rejects(()=>route(p,m,b,reader),e=>e.status===403);assert.equal(calls.length,0,'No provider changes for readers');}
  let response=await route('graphics/access','GET',{},manager);assert.deepEqual(await response.json(),{allowed:true,manage:true});
+ calls=[];
+ await assert.rejects(()=>route('graphics/folders','POST',{name:folder},reader),e=>e.status===403);
+ for(const name of ['','../Portal','Otro/Interior','Guías de impresión','Nombre.']){
+  await assert.rejects(()=>route('graphics/folders','POST',{name}),e=>e.status===400);
+ }
+ assert.deepEqual(calls,[]);
+ const originalDbx=mocks.dbx;
+ const folderPath=root+'/'+folder;
+ let folderExists=false;
+ mocks.dbx=async(p,args)=>{
+  if(p==='files/create_folder_v2'){
+   calls.push({p,args});
+   assert.equal(args.path,folderPath);
+   assert.equal(args.autorename,false);
+   if(folderExists)throw new a.PortalError(409,'Ya existe.');
+   folderExists=true;
+   return {metadata:{path_display:folderPath}};
+  }
+  return originalDbx(p,args);
+ };
+ a.configureGraphicsTest(mocks);
+ for(const name of ['  '+folder+'  ',folder]){
+  response=await route('graphics/folders','POST',{name},manager);
+  assert.deepEqual(await response.json(),{folder});
+ }
+ await route('graphics/upload/start','POST',{filename:'nuevo.jpg',folder,size:3},manager);
+ assert.equal(ticket.path,folderPath+'/nuevo.jpg');
+ mocks.dbx=originalDbx;
+ a.configureGraphicsTest(mocks);
  response=await route('graphics/access','GET',{},reader);assert.deepEqual(await response.json(),{allowed:true,manage:false});
  assert.equal(a.safeUser(manager).graphics_manage,true);assert.equal(a.safeUser(reader).graphics_manage,false);
  // A graphic manager cannot grant permissions or become a portal administrator.

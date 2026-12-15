@@ -619,6 +619,27 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   return json({url:p[1]==='preview'?await graphicPreview(file,detail===true):await dropboxDelivery(id,file.rev)});
  }
  if(p[1]==='deliveries')return await graphicDeliveryRoutes(r,p,user);
+ if(r.method==='POST'&&p.length===2&&p[1]==='folders'){
+  requireGraphicManager(user);
+  const {name:input}=await bodyJSON(r,2048);
+  const name=typeof input==='string'?input.trim().normalize('NFC'):'';
+  if(!name||name.length>100||/[<>:"/\\|?*\u0000-\u001f]/.test(name)||name.endsWith('.')||name.toLowerCase()==='guías de impresión'){
+   throw new PortalError(400,'Escribe un nombre de carpeta válido, sin diagonales ni caracteres especiales de ruta.');
+  }
+  const root=graphicRoot();
+  const path=root+'/'+name;
+  let folder;
+  try{
+   folder={...(await dbx('files/create_folder_v2',{path,autorename:false})).metadata,'.tag':'folder'};
+  }catch(error){
+   if(!(error instanceof PortalError)||error.status!==409)throw error;
+   folder=await dbx('files/get_metadata',{path});
+  }
+  if(folder['.tag']!=='folder'||typeof folder.path_display!=='string'||folder.path_display.toLowerCase()!==path.toLowerCase()){
+   throw new PortalError(409,'Ya existe un archivo con ese nombre o Dropbox no confirmó la carpeta.');
+  }
+  return json({folder:folder.path_display.slice(root.length+1)});
+ }
  if(p.length===2&&p[1]==='folder'&&(r.method==='POST'||r.method==='DELETE')){
   if(user.app_metadata?.role!=='admin')throw new PortalError(403,'Solo administradores pueden eliminar carpetas.');
   const b=await bodyJSON(r,8192);
