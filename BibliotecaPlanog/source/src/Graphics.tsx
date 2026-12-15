@@ -69,6 +69,7 @@ export default function Graphics(props:GraphicsProps){
 
 function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUploadOpened}:GraphicsProps){
  const [folderDates,setFolderDates]=useState<Record<string,string>>({});
+ const [newFolderName,setNewFolderName]=useState<string|null>(null);
  const [realFolders,setRealFolders]=useState<string[]>([]),[uploadOpen,setUploadOpen]=useState(false),[uploadFolder,setUploadFolder]=useState(''),[uploadFile,setUploadFile]=useState<File|null>(null),[assetBusy,setAssetBusy]=useState(false),[assetProgress,setAssetProgress]=useState(0),[assetMessage,setAssetMessage]=useState(''),[assetError,setAssetError]=useState(''),[pendingDelete,setPendingDelete]=useState(false);
  const [folderDelete,setFolderDelete]=useState<{folder:string;files:number;folders:number;ticket:string}|null>(null),[folderConfirm,setFolderConfirm]=useState('');
  const [folderBackup,setFolderBackup]=useState<boolean|null>(null);
@@ -126,6 +127,19 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   setItems(list=>list.map(x=>x.id===selected.id?{...x,spec,editedAt}:x));setSelected(x=>x?.id===selected.id?{...x,spec,editedAt}:x);setDraft(null);
  }catch(e){setEditError((e as Error).message);}finally{setSaving(false);}}
  async function refreshGraphics(){const d=await ref.current('graphics');setItems(d.graphics.map(catalogGraphic));setLabels(d.labels||{});setRealFolders(d.folders||[]);setFolderDates(d.folderDates||{});return d;}
+ async function createUploadFolder(){
+  const name=newFolderName?.trim();
+  if(!name||!canManage||assetBusy)return;
+  setAssetBusy(true);setAssetError('');setAssetMessage('');
+  try{
+   const {folder:created}=await ref.current('graphics/folders',{method:'POST',body:JSON.stringify({name})});
+   if(typeof created!=='string'||!created)throw Error('Dropbox no confirmó la carpeta.');
+   setRealFolders(folders=>folders.includes(created)?folders:[...folders,created]);
+   setUploadFolder(created);
+   setNewFolderName(null);
+   setAssetMessage('Carpeta seleccionada: '+created);
+  }catch(e){setAssetError((e as Error).message);}finally{setAssetBusy(false);}
+ }
  async function uploadGraphic(file:File|null,target?:Graphic){
   if(!file||!canManage||assetBusy)return;setAssetBusy(true);setAssetProgress(0);setAssetError('');setAssetMessage('');
   try{
@@ -256,7 +270,28 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  {invalidDates&&<p role="alert">La fecha Desde debe ser anterior o igual a la fecha Hasta.</p>}
  {canManage&&<div style={{display:'flex',gap:10,flexWrap:'wrap',marginBottom:14}}><button className="primary" disabled={assetBusy} onClick={()=>{setUploadOpen(v=>!v);setUploadFolder(folder||realFolders[0]||items[0]?.folder||'');setAssetError('');}}><Upload size={17}/> Subir gráfico</button><button className="secondary" disabled={assetBusy||loading} onClick={()=>{setAssetError('');refreshGraphics().catch(e=>setAssetError(e.message));}}><RefreshCw size={16}/> Actualizar gráficos</button></div>}
  {assetMessage&&<p role="status">{assetMessage}</p>}{assetError&&!selected&&<p className="error-banner" role="alert">{assetError}</p>}
- {canManage&&uploadOpen&&<form aria-label="Subir nuevo gráfico" className="ex-notes" onSubmit={e=>{e.preventDefault();void uploadGraphic(uploadFile);}}><h2>Subir original</h2><p>Se guarda el archivo completo en Dropbox, sin comprimir ni cambiar sus dimensiones.</p><label>Carpeta<select required disabled={assetBusy} value={uploadFolder} onChange={e=>setUploadFolder(e.target.value)}><option value="">Selecciona una carpeta</option>{[...new Set([...realFolders,...items.map(x=>x.folder)])].sort((a,b)=>a.localeCompare(b,'es')).map(g=><option key={g} value={g}>{groupName(g)}</option>)}</select></label><label>Archivo original<input type="file" required disabled={assetBusy} accept=".jpg,.jpeg,.png,.psd,.pdf" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label><label><input type="checkbox" checked={uploadDouble} disabled={assetBusy} onChange={e=>setUploadDouble(e.target.checked)}/> Doble cara</label>{uploadDouble&&<p>Sube el frente y elige el reverso en sus especificaciones. El reverso debe estar en la misma carpeta.</p>}<p>JPG, PNG, PSD o PDF · hasta 500 MB.</p><button className="primary" disabled={assetBusy||!uploadFile||!uploadFolder}>{assetBusy?'Subiendo '+assetProgress+'%':'Subir original'}</button><button type="button" className="secondary" disabled={assetBusy} onClick={()=>{setUploadOpen(false);setUploadFile(null);setUploadDouble(false);}}>Cancelar</button></form>}
+ {canManage&&uploadOpen&&<form aria-label="Subir nuevo gráfico" className="ex-notes" onSubmit={e=>{e.preventDefault();if(newFolderName===null)void uploadGraphic(uploadFile);}}>
+  <h2>Subir original</h2>
+  <p>Se guarda el archivo completo en Dropbox, sin comprimir ni cambiar sus dimensiones.</p>
+  <div style={{display:'flex',gap:10,alignItems:'end',flexWrap:'wrap'}}>
+   <label style={{flex:'1 1 240px'}}>Carpeta<select required disabled={assetBusy||newFolderName!==null} value={uploadFolder} onChange={e=>setUploadFolder(e.target.value)}>
+    <option value="">Selecciona una carpeta</option>
+    {[...new Set([...realFolders,...items.map(x=>x.folder)])].sort((a,b)=>a.localeCompare(b,'es')).map(g=><option key={g} value={g}>{groupName(g)}</option>)}
+   </select></label>
+   {newFolderName===null&&<button type="button" className="secondary" disabled={assetBusy||loading} onClick={()=>{setAssetError('');setNewFolderName('');}}>Crear carpeta</button>}
+  </div>
+  {newFolderName!==null&&<div style={{display:'flex',gap:10,alignItems:'end',flexWrap:'wrap'}}>
+   <label style={{flex:'1 1 240px'}}>Nombre de la carpeta<input autoFocus maxLength={100} value={newFolderName} disabled={assetBusy} onChange={e=>setNewFolderName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void createUploadFolder();}}}/></label>
+   <button type="button" className="primary" disabled={assetBusy||!newFolderName.trim()} onClick={()=>void createUploadFolder()}>{assetBusy?'Creando…':'Crear'}</button>
+   <button type="button" className="secondary" disabled={assetBusy} onClick={()=>{setNewFolderName(null);setAssetError('');}}>Cancelar carpeta</button>
+  </div>}
+  <label>Archivo original<input type="file" required disabled={assetBusy} accept=".jpg,.jpeg,.png,.psd,.pdf" onChange={e=>setUploadFile(e.target.files?.[0]||null)}/></label>
+  <label><input type="checkbox" checked={uploadDouble} disabled={assetBusy} onChange={e=>setUploadDouble(e.target.checked)}/> Doble cara</label>
+  {uploadDouble&&<p>Sube el frente y elige el reverso en sus especificaciones. El reverso debe estar en la misma carpeta.</p>}
+  <p>JPG, PNG, PSD o PDF · hasta 500 MB.</p>
+  <button className="primary" disabled={assetBusy||!uploadFile||!uploadFolder||newFolderName!==null}>{assetBusy&&newFolderName===null?'Subiendo '+assetProgress+'%':'Subir original'}</button>
+  <button type="button" className="secondary" disabled={assetBusy} onClick={()=>{setUploadOpen(false);setUploadFile(null);setUploadDouble(false);setNewFolderName(null);}}>Cancelar</button>
+ </form>}
  <button className="primary" disabled={batchBusy||assetBusy||!items.length} onClick={()=>void downloadGraphics(items)}><Download size={17}/> Descargar todos los originales</button>{batch&&<p role="status">{batch}</p>}{downloadNotice&&<p role="status">{downloadNotice}</p>}
  <p>Descargar todos incluye todos los originales del catálogo cargado, aunque haya una búsqueda o familia seleccionada. Formatos: JPG, PNG, PSD y PDF. No incluye «Guías de impresión».</p>
  {isAdmin&&folderDelete&&<section ref={folderDeletePanel} className="ex-notes" aria-label="Confirmar eliminación de carpeta"><h2>Eliminar carpeta</h2><p>Carpeta en Dropbox: <strong>{folderDelete.folder}</strong></p><p>Se retirarán la carpeta y todo su contenido del catálogo: <strong>{folderDelete.files} archivos y {folderDelete.folders} subcarpetas</strong>, incluidos archivos que no se previsualizan en el portal.</p><fieldset disabled={assetBusy}><legend>¿Quieres resguardar la carpeta antes de eliminarla del catálogo?</legend><label><input type="radio" name="folder-backup" checked={folderBackup===true} onChange={()=>setFolderBackup(true)}/> Sí, resguardar en RespaldoGraficos</label><label><input type="radio" name="folder-backup" checked={folderBackup===false} onChange={()=>setFolderBackup(false)}/> No, eliminar sin respaldo</label></fieldset><p>{folderBackup===true?'La carpeta completa se moverá a RespaldoGraficos, fuera de Gráficos, con fecha y nombre únicos. Si el resguardo falla, no se eliminará.':folderBackup===false?'La carpeta y su contenido se eliminarán de Dropbox sin crear respaldo.':'Elige una opción para continuar.'}</p><label>Escribe el nombre completo de la carpeta para confirmar<input value={folderConfirm} disabled={assetBusy} onChange={e=>setFolderConfirm(e.target.value)}/></label><button className="primary" disabled={assetBusy||folderBackup===null||folderConfirm!==folderDelete.folder} onClick={()=>void deleteFolder()}><Trash2 size={16}/> {folderBackup===true?'Resguardar y retirar del catálogo':'Confirmar eliminación'}</button><button className="secondary" disabled={assetBusy} onClick={()=>{setFolderDelete(null);setFolderConfirm('');setFolderBackup(null);}}>Cancelar</button></section>}
