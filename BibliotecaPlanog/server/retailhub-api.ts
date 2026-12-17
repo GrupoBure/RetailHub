@@ -978,7 +978,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  const root=config().root+'/_accesorios',admin=user.app_metadata.role==='admin',code=p[1];
  if(p.length===2&&p[1]==='access'&&r.method==='GET')return json({view_all:accessoryPermission(user,'view'),create:accessoryPermission(user,'create'),edit:accessoryPermission(user,'edit'),delete:accessoryPermission(user,'delete')});
  if(p.length===1&&r.method==='GET'){
-  const path=root+'/registros', accessories:{code:string;name:string}[]=[];
+  const path=root+'/registros', accessories:{code:string;name:string;pdf_path:string}[]=[];
   let listing:any;
   try{listing=await dbx('files/list_folder',{path,recursive:false,limit:100});}
   catch(e){if(e instanceof DropboxNotFound)return json({accessories});throw e;}
@@ -989,7 +989,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
      let data:any;
      try{data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:e.id}),32000)));}
      catch(err){if(err instanceof SyntaxError||err instanceof DropboxNotFound)return;throw err;}
-     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name});
+     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name,pdf_path:typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:''});
     }));
    }
    if(!listing.has_more)break;
@@ -1044,7 +1044,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  if(meta['.tag']!=='file'||meta.path_lower!==path.toLowerCase())throw new PortalError(404,'Accesorio no disponible.');
  const data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:meta.id}),32000)));
  if(data.code!==code||!Array.isArray(data.images)||!Array.isArray(data.readers)||!accessoryCanRead(user,data))throw new PortalError(404,'Accesorio no disponible.');
- if(p.length===2){const {readers,...visible}=data;return json({accessory:admin?{...visible,readers,revision:meta.rev}:{...visible,revision:meta.rev}});}
+ if(p.length===2){const {readers,...visible}=data,pdf_path=typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:'';return json({accessory:admin?{...visible,pdf_path,readers,revision:meta.rev}:{...visible,pdf_path,revision:meta.rev}});}
  const asset=p[3];
  if(p.length!==4||p[2]!=='archivo'||!accessoryAsset(asset)||![data.pdf,...data.images].includes(asset))throw new PortalError(404,'Archivo no disponible.');
  const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});
