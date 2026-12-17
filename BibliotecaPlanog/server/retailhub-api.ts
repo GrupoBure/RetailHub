@@ -978,7 +978,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  const root=config().root+'/_accesorios',admin=user.app_metadata.role==='admin',code=p[1];
  if(p.length===2&&p[1]==='access'&&r.method==='GET')return json({view_all:accessoryPermission(user,'view'),create:accessoryPermission(user,'create'),edit:accessoryPermission(user,'edit'),delete:accessoryPermission(user,'delete')});
  if(p.length===1&&r.method==='GET'){
-  const path=root+'/registros', accessories:{code:string;name:string;pdf_name:string;pdf_path:string}[]=[];
+  const path=root+'/registros', accessories:{code:string;name:string;pdf_name:string;has_pdf:boolean;pdf_path?:string}[]=[];
   let listing:any;
   try{listing=await dbx('files/list_folder',{path,recursive:false,limit:100});}
   catch(e){if(e instanceof DropboxNotFound)return json({accessories});throw e;}
@@ -989,7 +989,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
      let data:any;
      try{data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:e.id}),32000)));}
      catch(err){if(err instanceof SyntaxError||err instanceof DropboxNotFound)return;throw err;}
-     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name,pdf_name:typeof data.pdf_name==='string'?data.pdf_name:'',pdf_path:typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:''});
+     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data)){const has_pdf=typeof data.pdf==='string'&&data.pdf.endsWith('.pdf');accessories.push({code:data.code,name:data.name,pdf_name:typeof data.pdf_name==='string'?data.pdf_name:'',has_pdf,...(admin&&has_pdf?{pdf_path:root+'/imagenes/'+data.pdf}:{})});}
     }));
    }
    if(!listing.has_more)break;
@@ -1012,12 +1012,13 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  if(p.length===2&&['POST','PATCH'].includes(r.method)){
   const creating=r.method==='POST';
   if(!accessoryPermission(user,creating?'create':'edit'))throw new PortalError(403,creating?'No tienes permiso para crear accesorios.':'No tienes permiso para modificar accesorios.');
-  const b=await bodyJSON(r,32000);
+  const b=await bodyJSON(r,32000),nextCode=typeof b.code==='string'?b.code.trim().toUpperCase():code;
+  if(!accessoryCode(nextCode)||(creating&&nextCode!==code))throw new PortalError(400,'Indica un código válido para el accesorio.');
   const name=typeof b.name==='string'?b.name.trim():'',details=typeof b.details==='string'?b.details.trim():'';
   const pdf=b.pdf||'',pdf_name=typeof b.pdf_name==='string'?b.pdf_name.trim():'',images=b.images;
-  let previous:any=null;
+  let previous:any=null,previousMeta:any=null;
   if(!creating){
-   try{const existing=await dbx('files/get_metadata',{path});previous=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:existing.id}),32000)));}
+   try{const existing=await dbx('files/get_metadata',{path});previousMeta=existing;previous=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:existing.id}),32000)));}
    catch(e){if(e instanceof DropboxNotFound)throw new PortalError(404,'Accesorio no disponible.');throw e;}
   }
   const readers=admin&&Array.isArray(b.readers)?b.readers:Array.isArray(previous?.readers)?previous.readers:[];
@@ -1025,8 +1026,12 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
   if(r.method==='PATCH'&&(typeof b.revision!=='string'||!b.revision))throw new PortalError(409,'Vuelve a abrir la ficha antes de guardar.');
   await ensureExhibitFolders(root);
   for(const asset of [...images,...(pdf?[pdf]:[])]){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file'||f.path_lower!==(root+'/imagenes/'+asset).toLowerCase())throw new PortalError(400,'Un archivo de la ficha no está disponible.');}
-  const data={code,name,details,pdf,pdf_name,images,readers:[...new Set(readers)]};
-  const meta=await exhibitWrite(path,new TextEncoder().encode(JSON.stringify(data)),r.method==='PATCH'?b.revision:undefined);
+  const data={code:nextCode,name,details,pdf,pdf_name,images,readers:[...new Set(readers)]},bytes=new TextEncoder().encode(JSON.stringify(data));let meta:any;
+  if(!creating&&nextCode!==code){
+   if(b.revision!==previousMeta?.rev)throw new PortalError(409,'La ficha cambió. Ábrela nuevamente antes de modificar el código.');
+   const nextPath=root+'/registros/'+nextCode+'.json';try{await dbx('files/get_metadata',{path:nextPath});throw new PortalError(409,'Ya existe un accesorio con ese código.');}catch(e){if(!(e instanceof DropboxNotFound))throw e;}
+   meta=await exhibitWrite(nextPath,bytes);try{await dbx('files/delete_v2',{path:previousMeta.id,parent_rev:previousMeta.rev});}catch(e){try{await dbx('files/delete_v2',{path:meta.id,parent_rev:meta.rev});}catch{}throw e;}
+  }else meta=await exhibitWrite(path,bytes,r.method==='PATCH'?b.revision:undefined);
   return json({accessory:{...data,revision:meta.rev}},r.method==='POST'?201:200);
  }
  if(p.length===2&&r.method==='DELETE'){
@@ -1044,7 +1049,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  if(meta['.tag']!=='file'||meta.path_lower!==path.toLowerCase())throw new PortalError(404,'Accesorio no disponible.');
  const data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:meta.id}),32000)));
  if(data.code!==code||!Array.isArray(data.images)||!Array.isArray(data.readers)||!accessoryCanRead(user,data))throw new PortalError(404,'Accesorio no disponible.');
- if(p.length===2){const {readers,...visible}=data,pdf_path=typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:'';return json({accessory:admin?{...visible,pdf_path,readers,revision:meta.rev}:{...visible,pdf_path,revision:meta.rev}});}
+ if(p.length===2){const {readers,...visible}=data,pdf_path=typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:'';return json({accessory:admin?{...visible,pdf_path,readers,revision:meta.rev}:{...visible,revision:meta.rev}});}
  const asset=p[3];
  if(p.length!==4||p[2]!=='archivo'||!accessoryAsset(asset)||![data.pdf,...data.images].includes(asset))throw new PortalError(404,'Archivo no disponible.');
  const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});
