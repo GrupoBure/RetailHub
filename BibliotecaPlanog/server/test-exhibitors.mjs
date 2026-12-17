@@ -71,7 +71,7 @@ await check('accessory authorization covers metadata and attached PDF, including
  assert.equal((await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision})).status,403);
  role='admin';const grant=await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision});assert.equal(grant.status,200);
  const second=(await grant.json()).accessory;
- role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);assert.equal((await visible.json()).accessory.readers,undefined);
+ role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);const visibleAccessory=(await visible.json()).accessory;assert.equal(visibleAccessory.readers,undefined);assert.equal(visibleAccessory.pdf_path,'/Retail Hub/Portal/_accesorios/imagenes/'+pdf);
  assert.equal((await accessory('DEMO-1/archivo/'+pdf)).status,200);
  assert.equal((await accessory('DEMO-1/archivo/'+asset)).status,404);
  role='admin';assert.equal((await accessory('DEMO-1','PATCH',{...data,revision:second.revision})).status,200);
@@ -80,7 +80,7 @@ await check('accessory authorization covers metadata and attached PDF, including
 await check('accessory module permissions independently protect view, create, edit and delete',async()=>{
  const data={name:'Permisos por módulo',details:'Prueba',pdf:'',images:[],readers:[]};
  role='reader';accessoryMeta={accessories_view_all:true};
- const list=await accessory('');assert.equal(list.status,200);assert.equal((await list.json()).accessories.some(a=>a.code==='DEMO-1'),true);
+ const list=await accessory('');assert.equal(list.status,200);const listed=(await list.json()).accessories.find(a=>a.code==='DEMO-1');assert.ok(listed);assert.match(listed.pdf_path,/^\/Retail Hub\/Portal\/_accesorios\/imagenes\/.+\.pdf$/);
  assert.equal((await accessory('DEMO-2','POST',data)).status,403);
  accessoryMeta={accessories_view_all:true,accessories_create:true};
  const created=await accessory('DEMO-2','POST',data);assert.equal(created.status,201);let card=(await created.json()).accessory;
