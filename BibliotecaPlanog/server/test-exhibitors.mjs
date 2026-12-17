@@ -13,14 +13,14 @@ for(const zone of [{x:-.1,y:0,w:.2,h:.2},{x:.9,y:0,w:.2,h:.2},{x:0,y:0,w:NaN,h:.
 for(const source of ['javascript:alert(1)','https://truper.com.evil.test/x','http://www.truper.com/x','https://user@www.truper.com/x'])assert.throws(()=>m.validateExhibit({...data,products:[{...data.products[0],source}]}));
 assert.throws(()=>m.validateExhibit({...data,products:[...data.products,...data.products]}));assert.throws(()=>m.validateExhibit({...data,photo:'../../photo.svg'}));assert.throws(()=>m.validateExhibit({...data,published:true,photo:''}));
 assert.deepEqual(m.zoneFromDrag({x:.5,y:.6},{x:.1,y:.2}),{x:.1,y:.2,w:.4,h:.39999999999999997});assert.equal(m.zoneFromDrag({x:0,y:0},{x:.001,y:.001}),null);
-let role='admin',grants=[],enabled=true,active=true,handler,version=0;const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo']),root='/Retail Hub/Portal/Demo/exhibidores';
+let role='admin',grants=[],accessoryMeta={},enabled=true,active=true,handler,version=0;const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo']),root='/Retail Hub/Portal/Demo/exhibidores';
 const meta=(path,bytes)=>({'.tag':'file',name:path.split('/').at(-1),path_lower:path.toLowerCase(),path_display:path,id:path,rev:'rev'+(++version),size:bytes.length,server_modified:'2026-11-01T00:00:00Z'});
 const reply=(d,status=200)=>new Response(JSON.stringify(d),{status});
 globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://demo.supabase.co',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'service',DROPBOX_APP_KEY:'key',DROPBOX_APP_SECRET:'secret',DROPBOX_REFRESH_TOKEN:'refresh'})[k]},serve:fn=>handler=fn};
 const server=read('./retailhub-api.ts');assert.ok(server.includes(model.trim()));assert.ok(server.includes(wire.trim()));await import(uri(server));
 globalThis.fetch=async(url,init={})=>{
  const u=new URL(url),b=typeof init.body==='string'?JSON.parse(init.body):null;
- if(u.pathname==='/auth/v1/user')return reply({id:uid,app_metadata:{rh_portal:true,role,disabled:!enabled,store_ids:[sid],exhibit_store_ids:grants}});
+ if(u.pathname==='/auth/v1/user')return reply({id:uid,app_metadata:{rh_portal:true,role,disabled:!enabled,store_ids:[sid],exhibit_store_ids:grants,...accessoryMeta}});
  if(u.pathname==='/rest/v1/rh_stores')return reply(active?[{id:sid,name:'Demo',enabled:true,dropbox_id:'/Retail Hub/Portal/Demo'}]:[]);
  if(u.hostname==='www.truper.com')return new Response('<span>Código: <strong>12345</strong></span><span>Clave: <strong>TEST</strong></span><h1>Artículo exacto</h1><table id="espec"><tr><td>Alto</td><td>3 cm</td></tr></table>',{headers:{'Content-Type':'text/html'}});
  if(u.pathname==='/oauth2/token')return reply({access_token:'dropbox',expires_in:3600});
@@ -76,4 +76,24 @@ await check('accessory authorization covers metadata and attached PDF, including
  assert.equal((await accessory('DEMO-1/archivo/'+asset)).status,404);
  role='admin';assert.equal((await accessory('DEMO-1','PATCH',{...data,revision:second.revision})).status,200);
  role='reader';assert.equal((await accessory('DEMO-1/archivo/'+pdf)).status,404);role='admin';
+});
+await check('accessory module permissions independently protect view, create, edit and delete',async()=>{
+ const data={name:'Permisos por módulo',details:'Prueba',pdf:'',images:[],readers:[]};
+ role='reader';accessoryMeta={accessories_view_all:true};
+ const list=await accessory('');assert.equal(list.status,200);assert.equal((await list.json()).accessories.some(a=>a.code==='DEMO-1'),true);
+ assert.equal((await accessory('DEMO-2','POST',data)).status,403);
+ accessoryMeta={accessories_view_all:true,accessories_create:true};
+ const created=await accessory('DEMO-2','POST',data);assert.equal(created.status,201);let card=(await created.json()).accessory;
+ assert.equal((await accessory('DEMO-2','PATCH',{...data,name:'Sin permiso',revision:card.revision})).status,403);
+ accessoryMeta={accessories_view_all:true,accessories_edit:true};
+ const changed=await accessory('DEMO-2','PATCH',{...data,name:'Editado',revision:card.revision});assert.equal(changed.status,200);card=(await changed.json()).accessory;
+ assert.equal((await accessory('DEMO-2','DELETE',{confirm_code:'DEMO-2',revision:card.revision})).status,403);
+ accessoryMeta={accessories_view_all:true,accessories_delete:true};
+ assert.equal((await accessory('DEMO-2','DELETE',{confirm_code:'OTRO',revision:card.revision})).status,400);
+ assert.equal((await accessory('DEMO-2','DELETE',{confirm_code:'DEMO-2',revision:card.revision})).status,200);
+ assert.equal((await accessory('DEMO-2')).status,404);
+ role='viewer';accessoryMeta={accessories_create:true,accessories_edit:true,accessories_delete:true};
+ assert.equal((await accessory('')).status,200);
+ assert.equal((await accessory('DEMO-3','POST',data)).status,403);
+ role='admin';accessoryMeta={};
 });

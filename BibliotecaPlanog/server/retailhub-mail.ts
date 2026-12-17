@@ -137,6 +137,10 @@ async function route(r:Request){
  const url=new URL(r.url),segments=url.pathname.split('/').filter(Boolean),at=segments.indexOf('retailhub-mail');const path=(at<0?segments:segments.slice(at+1)).join('/');
  if(r.method==='OPTIONS')return new Response(null,{status:204});
  const user=await caller(r);
+ if(user.app_metadata.role==='viewer'){
+  if(path==='me'&&r.method==='GET')return json({build:BUILD,cryptoReady:secret().length>=32,account:null});
+  fail(403,'Esta cuenta no tiene un buzón asignado.');
+ }
  if(path==='me'&&r.method==='GET'){const rows=await db('/rest/v1/rh_mail_accounts?owner_id=eq.'+user.id+'&enabled=eq.true&select=*');return json({build:BUILD,cryptoReady:secret().length>=32,account:rows[0]?publicAccount(rows[0]):null});}
  if(path==='admin/accounts'&&r.method==='GET'){admin(user);const rows=await db('/rest/v1/rh_mail_accounts?select=id,email,owner_id,enabled,signature,revision,updated_at&order=email');return json({accounts:rows.map(publicAccount),cryptoReady:secret().length>=32});}
  if(path==='admin/accounts'&&r.method==='POST'){

@@ -41,6 +41,7 @@ function membership(u:any,admin=false){
  if(admin&&u.app_metadata.role!=='admin')throw new PortalError(403,'Esta acción es solo para administradores.');
  return u;
 }
+const portalViewer=(u:any)=>u?.app_metadata?.role==='viewer';
 const sessionData=(d:any)=>({user:safeUser(d.user),session:{access_token:d.access_token,refresh_token:d.refresh_token,expires_in:d.expires_in}});
 async function bounded(r:Request|Response,max:number){
  if(Number(r.headers.get('content-length'))>max)throw new PortalError(413,'El bloque es demasiado grande.');
@@ -71,7 +72,7 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
+export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':u.app_metadata?.role==='viewer'?'viewer':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),accessories_view_all:accessoryPermission(u,'view'),accessories_create:accessoryPermission(u,'create'),accessories_edit:accessoryPermission(u,'edit'),accessories_delete:accessoryPermission(u,'delete'),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
 export {email};
@@ -149,7 +150,7 @@ async function saveStoreFolder(e:any){
 }
 async function requireStore(id:unknown,user:any,scope='library'){
  if(!uuid(id))throw new PortalError(404,'Tienda no disponible.');
- if(user.app_metadata.role!=='admin'&&!(scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):storeIds(user)).includes(id))throw new PortalError(404,'Tienda no disponible.');
+ if(user.app_metadata.role!=='admin'&&!portalViewer(user)&&!(scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):storeIds(user)).includes(id))throw new PortalError(404,'Tienda no disponible.');
  const rows=await supa('/rest/v1/rh_stores?id=eq.'+id+'&select=id,name,dropbox_id,path_lower,enabled');const store=rows[0];
  if(!store||!store.enabled)throw new PortalError(404,'Tienda no disponible.');return store;
 }
@@ -481,12 +482,20 @@ async function exhibitWrite(path:string,bytes:Uint8Array,revision?:string){
 }
 const accessoryCode=(v:unknown)=>typeof v==='string'&&/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(v);
 const accessoryAsset=(v:unknown)=>typeof v==='string'&&/^[a-f0-9-]{36}\.(?:pdf|jpg|png|webp)$/.test(v);
+type AccessoryPermission='view'|'create'|'edit'|'delete';
+function accessoryPermission(user:any,permission:AccessoryPermission){
+ if(user?.app_metadata?.role==='admin')return true;
+ if(user?.app_metadata?.role==='viewer')return permission==='view';
+ const key=permission==='view'?'accessories_view_all':'accessories_'+permission;
+ return user?.app_metadata?.[key]===true;
+}
+function accessoryCanRead(user:any,data:any){return accessoryPermission(user,'view')||Array.isArray(data?.readers)&&data.readers.includes(user.id);}
 const graphicSpecs:Record<string,[string,string,number,number]>={"Bombas Andrew BM-G": ["FichasTecnicasControlesBombasP", "PVC 3ml", 15, 9], "Gatos y torres": ["FichasGatosHidraulicos", "PVC 3ml", 14, 9], "Mallas Andrew": ["FichasTecnicasMayas", "PVC 3ml", 11, 16.5], "Desbozadoras": ["FichasTecnicasDesmalezadorasyD", "PVC 3ml", 17.5, 30], "fichas supermaq3": ["FichasTecnicasSupermaqDobles", "PVC 3ml", 14.5, 14.5], "fichas supermaq": ["FichasTecnicasSupermaq", "PVC 3ml", 9.5, 14.5], "Aspiradoras": ["FichasAspira", "PVC 3ml", 22, 15], "Lijadoras-cepillos": ["FichasLijaCepilloSierraInglete", "PVC 3ml", 20, 12], "PASILLOS": ["Indicadores de pasillo", "PVC 3ml", 30, 36], "Poliuretano": ["FichaPoliuretano", "PVC 3ml", 39, 7], "Sopladoras y cortadoras": ["FichaSopladora", "PVC 3ml", 29, 17.5], "Bombas sumergibles": ["FichasTecnicasBombasSumEhidro", "PVC 3ml", 10, 15], "Lonas Andrew": ["FichasTecnicasLonas", "PVC 3ml", 7.5, 30], "Inversores": ["FichasInversores", "PVC 3ml", 12, 12], "Tanques de gas": ["FichastecnicasTanquesGas", "Iman 1 ml", 15, 20], "mallas1-109x42.jpg": ["Mallas1", "Estireno 1 ml", 120, 42], "mallas2-119x67.jpg": ["Mallas2", "Estireno 1 ml", 120, 67], "calentadores-86.50x15.5.jpg": ["CalentadorAltoValor", "Estireno 1 ml", 80, 15.5], "horario.jpg": ["Horario", "Recorte de Vinil para vidrio 2 colores", 29, 29], "abierto.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "cerrado.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "metodosdepago.jpg": ["Metodosdepago", "Estireno 1 ml", 30, 40], "precaucion-supermaq.jpg": ["precaucion smaq", "PVC 3ml", 40.5, 5]};
 const graphicExt=/\.(jpe?g|png|psd|pdf)$/i;
 function graphicRoot(){return config().root.replace(/\/[^/]+$/,'')+'/Gráficos';}
-function canManageGraphics(user:any){return user.app_metadata?.role==='admin'||user.app_metadata?.graphics_manage===true;}
+function canManageGraphics(user:any){return user.app_metadata?.role==='admin'||!portalViewer(user)&&user.app_metadata?.graphics_manage===true;}
 function requireGraphicManager(user:any){if(!canManageGraphics(user))throw new PortalError(403,'No tienes permiso para administrar gráficos.');}
-function graphicAccess(user:any){return canManageGraphics(user)||(user.app_metadata?.graphics_access??String(env.RH_GRAPHICS_READERS||'').split(',').some(id=>id.trim()===user.id))===true;}
+function graphicAccess(user:any){return portalViewer(user)||canManageGraphics(user)||(user.app_metadata?.graphics_access??String(env.RH_GRAPHICS_READERS||'').split(',').some(id=>id.trim()===user.id))===true;}
 function graphicFile(e:any){return e?.['.tag']==='file'&&typeof e.name==='string'&&graphicExt.test(e.name)&&typeof e.path_lower==='string'&&e.path_lower.startsWith(graphicRoot().toLowerCase()+'/')&&!e.path_lower.split('/').includes('guías de impresión');}
 function graphicFolder(e:any){return e.path_display.slice(graphicRoot().length+1).split('/').slice(0,-1).join('/');}
 function graphicFolderKeys(folder:string){
@@ -889,14 +898,14 @@ function pendingText(value:unknown,max:number,required=false){
  return value.trim();
 }
 async function providerPendingRoutes(r:Request,p:string[],user:any){
- const admin=user.app_metadata.role==='admin',method=r.method;
+ const admin=user.app_metadata.role==='admin',viewAll=admin||portalViewer(user),method=r.method;
  const [_,provider,action,item]=p;
- const grants=admin?[]:await supa(pendingTables.grants+'?user_id=eq.'+user.id+'&select=provider_id,section,can_edit');
+ const grants=viewAll?[]:await supa(pendingTables.grants+'?user_id=eq.'+user.id+'&select=provider_id,section,can_edit');
  if(p.length===1&&method==='GET'){
   const ids=[...new Set(grants.map((g:any)=>g.provider_id))];
-  if(!admin&&!ids.length)return json({providers:[]});
-  const rows=await supa(pendingTables.providers+'?select=id,name&order=name'+(admin?'':'&id=in.('+ids.join(',')+')'));
-  return json({providers:rows.map((row:any)=>({...row,sections:admin?pendingSections.map(section=>({section,can_edit:true})):grants.filter((g:any)=>g.provider_id===row.id).map(({section,can_edit}:any)=>({section,can_edit}))}))});
+  if(!viewAll&&!ids.length)return json({providers:[]});
+  const rows=await supa(pendingTables.providers+'?select=id,name&order=name'+(viewAll?'':'&id=in.('+ids.join(',')+')'));
+  return json({providers:rows.map((row:any)=>({...row,sections:viewAll?pendingSections.map(section=>({section,can_edit:admin})):grants.filter((g:any)=>g.provider_id===row.id).map(({section,can_edit}:any)=>({section,can_edit}))}))});
  }
  if(p.length===1&&method==='POST'){
   membership(user,true);const b=await bodyJSON(r,2048);
@@ -924,13 +933,13 @@ async function providerPendingRoutes(r:Request,p:string[],user:any){
  if(action!=='items'||p.length>4)throw new PortalError(404,'Ruta no disponible.');
  const section=new URL(r.url).searchParams.get('section') as typeof pendingSections[number];
  const permission=grants.find((g:any)=>g.provider_id===provider&&g.section===section);
- if(!pendingSections.includes(section)||(!admin&&!permission))throw new PortalError(404,'Sección no disponible.');
+ if(!pendingSections.includes(section)||(!viewAll&&!permission))throw new PortalError(404,'Sección no disponible.');
  const filter='provider_id=eq.'+provider+'&section=eq.'+section;
  if(method==='GET'&&p.length===3){
   const completed=new URL(r.url).searchParams.get('state')==='completed';
   return json({items:await supa(pendingTables.items+'?'+filter+'&completed_at='+ (completed?'not.is.null':'is.null')+'&select='+pendingFields+'&order=sort_order.desc,id.asc&limit=250')});
  }
- if(!admin&&!permission.can_edit)throw new PortalError(403,'No tienes permiso para editar esta sección.');
+ if(!admin&&(!permission||!permission.can_edit))throw new PortalError(403,'No tienes permiso para editar esta sección.');
  if(method==='POST'&&p.length===3||method==='PATCH'&&p.length===4&&uuid(item)){
   const b=await bodyJSON(r,840000);
   if(method==='PATCH'&&b.direction!==undefined){
@@ -967,6 +976,7 @@ async function providerPendingRoutes(r:Request,p:string[],user:any){
 
 async function accessoryRoutes(r:Request,p:string[],user:any){
  const root=config().root+'/_accesorios',admin=user.app_metadata.role==='admin',code=p[1];
+ if(p.length===2&&p[1]==='access'&&r.method==='GET')return json({view_all:accessoryPermission(user,'view'),create:accessoryPermission(user,'create'),edit:accessoryPermission(user,'edit'),delete:accessoryPermission(user,'delete')});
  if(p.length===1&&r.method==='GET'){
   const path=root+'/registros', accessories:{code:string;name:string}[]=[];
   let listing:any;
@@ -979,7 +989,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
      let data:any;
      try{data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:e.id}),32000)));}
      catch(err){if(err instanceof SyntaxError||err instanceof DropboxNotFound)return;throw err;}
-     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&(admin||data.readers.includes(user.id)))accessories.push({code:data.code,name:data.name});
+     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name});
     }));
    }
    if(!listing.has_more)break;
@@ -988,7 +998,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
   return json({accessories:accessories.sort((a,b)=>a.code.localeCompare(b.code,'es',{numeric:true}))});
  }
  if(code==='archivo'&&p.length===2&&r.method==='POST'){
-  membership(user,true);const mime=(r.headers.get('content-type')||'').split(';')[0];
+  if(!accessoryPermission(user,'create')&&!accessoryPermission(user,'edit'))throw new PortalError(403,'No tienes permiso para subir archivos de accesorios.');const mime=(r.headers.get('content-type')||'').split(';')[0];
   const ext=({'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[mime];
   if(typeof ext!=='string')throw new PortalError(415,'Sube PDF, JPG, PNG o WebP.');
   const bytes=await bounded(r,10000000);
@@ -1000,9 +1010,17 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  if(!accessoryCode(code))throw new PortalError(404,'Accesorio no disponible.');
  const path=root+'/registros/'+code+'.json';
  if(p.length===2&&['POST','PATCH'].includes(r.method)){
-  membership(user,true);const b=await bodyJSON(r,32000);
+  const creating=r.method==='POST';
+  if(!accessoryPermission(user,creating?'create':'edit'))throw new PortalError(403,creating?'No tienes permiso para crear accesorios.':'No tienes permiso para modificar accesorios.');
+  const b=await bodyJSON(r,32000);
   const name=typeof b.name==='string'?b.name.trim():'',details=typeof b.details==='string'?b.details.trim():'';
-  const pdf=b.pdf||'',images=b.images,readers=b.readers;
+  const pdf=b.pdf||'',images=b.images;
+  let previous:any=null;
+  if(!creating){
+   try{const existing=await dbx('files/get_metadata',{path});previous=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:existing.id}),32000)));}
+   catch(e){if(e instanceof DropboxNotFound)throw new PortalError(404,'Accesorio no disponible.');throw e;}
+  }
+  const readers=admin&&Array.isArray(b.readers)?b.readers:Array.isArray(previous?.readers)?previous.readers:[];
   if(!name||name.length>160||details.length>6000||!Array.isArray(images)||images.length>12||images.some(x=>!accessoryAsset(x)||x.endsWith('.pdf'))||new Set(images).size!==images.length||(pdf&&(!accessoryAsset(pdf)||!pdf.endsWith('.pdf')))||!Array.isArray(readers)||readers.length>500||readers.some(x=>!uuid(x)))throw new PortalError(400,'Revisa los datos, archivos y permisos del accesorio.');
   if(r.method==='PATCH'&&(typeof b.revision!=='string'||!b.revision))throw new PortalError(409,'Vuelve a abrir la ficha antes de guardar.');
   await ensureExhibitFolders(root);
@@ -1011,12 +1029,22 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
   const meta=await exhibitWrite(path,new TextEncoder().encode(JSON.stringify(data)),r.method==='PATCH'?b.revision:undefined);
   return json({accessory:{...data,revision:meta.rev}},r.method==='POST'?201:200);
  }
+ if(p.length===2&&r.method==='DELETE'){
+  if(!accessoryPermission(user,'delete'))throw new PortalError(403,'No tienes permiso para eliminar accesorios.');
+  const b=await bodyJSON(r),confirmCode=typeof b.confirm_code==='string'?b.confirm_code.trim().toUpperCase():'';
+  if(confirmCode!==code)throw new PortalError(400,'Escribe el código exacto para confirmar.');
+  let meta:any;try{meta=await dbx('files/get_metadata',{path});}catch(e){if(e instanceof DropboxNotFound)return json({ok:true});throw e;}
+  if(meta['.tag']!=='file'||meta.path_lower!==path.toLowerCase())throw new PortalError(404,'Accesorio no disponible.');
+  if(typeof b.revision!=='string'||b.revision!==meta.rev)throw new PortalError(409,'La ficha cambió. Ábrela nuevamente antes de eliminarla.');
+  await dbx('files/delete_v2',{path:meta.id,parent_rev:meta.rev});
+  return json({ok:true});
+ }
  if(r.method!=='GET')throw new PortalError(404,'Ruta no encontrada.');
  let meta:any;try{meta=await dbx('files/get_metadata',{path});}catch(e){if(e instanceof DropboxNotFound)throw new PortalError(404,'Accesorio no disponible.');throw e;}
  if(meta['.tag']!=='file'||meta.path_lower!==path.toLowerCase())throw new PortalError(404,'Accesorio no disponible.');
  const data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:meta.id}),32000)));
- if(data.code!==code||!Array.isArray(data.images)||!Array.isArray(data.readers)||(!admin&&!data.readers.includes(user.id)))throw new PortalError(404,'Accesorio no disponible.');
- if(p.length===2){const {readers,...visible}=data;return json({accessory:admin?{...visible,readers,revision:meta.rev}:visible});}
+ if(data.code!==code||!Array.isArray(data.images)||!Array.isArray(data.readers)||!accessoryCanRead(user,data))throw new PortalError(404,'Accesorio no disponible.');
+ if(p.length===2){const {readers,...visible}=data;return json({accessory:admin?{...visible,readers,revision:meta.rev}:{...visible,revision:meta.rev}});}
  const asset=p[3];
  if(p.length!==4||p[2]!=='archivo'||!accessoryAsset(asset)||![data.pdf,...data.images].includes(asset))throw new PortalError(404,'Archivo no disponible.');
  const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});
@@ -1031,8 +1059,8 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
 async function exhibitRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
  const store=await requireStore(query.get('store'),user,'exhibitors'),admin=user.app_metadata.role==='admin';
- const canEdit=admin||exhibitEditStoreIds(user).includes(store.id);
- if(p.length===2&&p[1]==='truper'&&method==='POST'){if(!canEdit)membership(user,true);const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');try{return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||''));}catch(e){throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);}}
+ const canEdit=admin||!portalViewer(user)&&exhibitEditStoreIds(user).includes(store.id);
+ if(p.length===2&&p[1]==='truper'&&method==='POST'){if(!canEdit&&!portalViewer(user))membership(user,true);const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');try{return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||''));}catch(e){throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);}}
  const root=await exhibitRoot(store);
  if(p.length===1&&method==='GET'){
   let listing:any;const cursor=query.get('cursor');
@@ -1194,7 +1222,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1246,7 +1274,8 @@ async function handleRequest(r:Request){
   const mime=/\.jpe?g$/i.test(e.name)?'image/jpeg':/\.png$/i.test(e.name)?'image/png':'application/octet-stream';
   return new Response(original.body,{headers:{...cors,'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Disposition':(url.searchParams.has('download')||mime==='application/octet-stream'?'attachment':'inline')+"; filename*=UTF-8''"+encodeURIComponent(e.name).replace(/'/g,'%27')}});
  }
- const admin=['users','sync','connections','upload','dropbox'].includes(p[0]); const user=await requireUser(r,admin);
+ const admin=['sync','upload','dropbox'].includes(p[0]); const user=await requireUser(r,admin);
+ if((p[0]==='users'||p[0]==='connections')&&user.app_metadata.role!=='admin'&&!portalViewer(user))throw new PortalError(403,'No tienes acceso a este módulo.');
  if(p[0]==='provider-documents')return await providerDocumentsRoutes(r,p,user);
  if(p[0]==='provider-pending')return await providerPendingRoutes(r,p,user);
  if(p[0]==='etiquetado')return await labelingRoutes(r,p,user);
@@ -1257,13 +1286,13 @@ async function handleRequest(r:Request){
  if(route==='me'&&method==='GET')return json({user:safeUser(user)});
  if(route==='activity/heartbeat'&&method==='POST')return json({recorded:await activityRecord(bearer(r),user,(r.body?await bodyJSON(r):{}).active===true?'pulse':'idle')});
  if(route==='activity'&&method==='GET'){
- await requireUser(r,true);const query=new URL(r.url).searchParams;const from=query.get('from'),to=query.get('to'),who=query.get('user'),offset=Number(query.get('offset')||0);
+ if(user.app_metadata.role!=='admin'&&!portalViewer(user))throw new PortalError(403,'No tienes acceso a la actividad.');const query=new URL(r.url).searchParams;const from=query.get('from'),to=query.get('to'),who=query.get('user'),offset=Number(query.get('offset')||0);
  if(!from||!to||!Number.isFinite(Date.parse(from))||!Number.isFinite(Date.parse(to))||(who&&!uuid(who))||!Number.isInteger(offset)||offset<0||offset>1000000)throw new PortalError(400,'Filtros no válidos.');
  return json(await supa('/rest/v1/rpc/rh_activity_report',{method:'POST',body:JSON.stringify({p_admin:user.id,p_from:from,p_to:to,p_user:who||null,p_offset:offset})}));}
 
  if(route==='stores'&&method==='GET'){
- const scope=new URL(r.url).searchParams.get('scope');if(scope&&scope!=='quotes'&&scope!=='exhibitors')throw new PortalError(400,'Ámbito de tiendas no válido.');const ids=scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):storeIds(user);if(user.app_metadata.role!=='admin'&&!ids.length)return json({stores:[]});
- const filter=user.app_metadata.role==='admin'?'':'&id=in.('+ids.join(',')+')';
+ const scope=new URL(r.url).searchParams.get('scope');if(scope&&scope!=='quotes'&&scope!=='exhibitors')throw new PortalError(400,'Ámbito de tiendas no válido.');const ids=scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):storeIds(user);if(user.app_metadata.role!=='admin'&&!portalViewer(user)&&!ids.length)return json({stores:[]});
+ const filter=user.app_metadata.role==='admin'||portalViewer(user)?'':'&id=in.('+ids.join(',')+')';
  return json({stores:(await supa('/rest/v1/rh_stores?select=id,name,enabled&enabled=eq.true&order=name.asc&limit=1000'+filter)).map(safeStore)});}
  if(route==='stores'&&method==='POST'){
  await requireUser(r,true);const b=await bodyJSON(r);const name=validStoreName(b.name);
@@ -1491,10 +1520,13 @@ async function handleRequest(r:Request){
  let all:any[]=[];for(let page=1;page<=20;page++){const d=await supa('/auth/v1/admin/users?page='+page+'&per_page=100');all.push(...d.users);if(d.users.length<100)break;}
  return json({users:all.filter(u=>u.app_metadata?.rh_portal).map(safeUser)});}
  if(route==='users'&&method==='POST'){
- const b:any=await bodyJSON(r);const assignedStores=await validateStoreIds(b.store_ids??[]);const quotePermissions=await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
- const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':'reader',disabled:false,graphics_access:b.graphics_access===true||b.graphics_manage===true,graphics_manage:b.graphics_manage===true,...quotePermissions,exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids??[]),store_ids:assignedStores}})});
+ await requireUser(r,true);
+ const b:any=await bodyJSON(r);const viewerRole=b.role==='viewer';const assignedStores=viewerRole?[]:await validateStoreIds(b.store_ids??[]);const quotePermissions=viewerRole?{quote_view_store_ids:[],quote_approve_store_ids:[]}:await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
+ const accessoryPermissions={accessories_view_all:b.accessories_view_all===true||b.accessories_create===true||b.accessories_edit===true||b.accessories_delete===true,accessories_create:b.accessories_create===true,accessories_edit:b.accessories_edit===true,accessories_delete:b.accessories_delete===true};
+ const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':viewerRole?'viewer':'reader',disabled:false,graphics_access:viewerRole?false:b.graphics_access===true||b.graphics_manage===true,graphics_manage:viewerRole?false:b.graphics_manage===true,...(viewerRole?{accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false}:accessoryPermissions),...quotePermissions,exhibit_store_ids:viewerRole?[]:await validateStoreIds(b.exhibit_store_ids??[]),exhibit_edit_store_ids:[],store_ids:assignedStores}})});
  return json({user:safeUser(u)},201);}
  if(p[0]==='users'&&p.length===2&&(method==='PATCH'||method==='DELETE')){
+ await requireUser(r,true);
  if(!/^[a-f0-9-]{36}$/.test(p[1]))throw new PortalError(404,'Usuario no encontrado.');
  const target=await supa('/auth/v1/admin/users/'+p[1]);if(!target.app_metadata?.rh_portal)throw new PortalError(404,'Usuario no encontrado.');
  const b:any=await bodyJSON(r);
@@ -1506,13 +1538,20 @@ async function handleRequest(r:Request){
  const changes:any={};
  if(b.username!==undefined){const nextEmail=email(b.username);if(nextEmail!==target.email){changes.email=nextEmail;changes.email_confirm=true;}}
  if(b.name!==undefined){if(typeof b.name!=='string'||!b.name.trim()||b.name.trim().length>100)throw new PortalError(400,'Escribe un nombre de hasta 100 caracteres.');changes.user_metadata={...target.user_metadata,name:b.name.trim()};}
- if(b.role!==undefined&&b.role!=='admin'&&b.role!=='reader')throw new PortalError(400,'Permisos no válidos.');
+ if(b.role!==undefined&&b.role!=='admin'&&b.role!=='reader'&&b.role!=='viewer')throw new PortalError(400,'Permisos no válidos.');
  if(b.store_ids!==undefined)changes.app_metadata={...target.app_metadata,store_ids:await validateStoreIds(b.store_ids)};
  if(b.quote_view_store_ids!==undefined||b.quote_approve_store_ids!==undefined||b.quote_approval!==undefined){changes.app_metadata={...(changes.app_metadata||target.app_metadata),...await validateQuotePermissions(b,target.app_metadata)};}
  if(b.exhibit_store_ids!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids)};
  if(b.graphics_access!==undefined){if(typeof b.graphics_access!=='boolean')throw new PortalError(400,'Permiso de Gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_access:b.graphics_access,...(!b.graphics_access?{graphics_manage:false}:{})};}
  if(b.graphics_manage!==undefined){if(typeof b.graphics_manage!=='boolean')throw new PortalError(400,'Permiso de administración de gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_manage:b.graphics_manage,...(b.graphics_manage?{graphics_access:true}:{})};}
+ if(['accessories_view_all','accessories_create','accessories_edit','accessories_delete'].some(k=>b[k]!==undefined)){
+  for(const key of ['accessories_view_all','accessories_create','accessories_edit','accessories_delete'])if(b[key]!==undefined&&typeof b[key]!=='boolean')throw new PortalError(400,'Permiso de Accesorios no válido.');
+  const next={...(changes.app_metadata||target.app_metadata),...Object.fromEntries(['accessories_view_all','accessories_create','accessories_edit','accessories_delete'].filter(k=>b[k]!==undefined).map(k=>[k,b[k]]))};
+  if(next.accessories_create||next.accessories_edit||next.accessories_delete)next.accessories_view_all=true;
+  changes.app_metadata=next;
+ }
  if(typeof b.enabled==='boolean'||b.role!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),...(typeof b.enabled==='boolean'?{disabled:!b.enabled}:{}),...(b.role!==undefined?{role:b.role}:{})};
+ if(b.role==='viewer')changes.app_metadata={...(changes.app_metadata||target.app_metadata),role:'viewer',store_ids:[],quote_view_store_ids:[],quote_approve_store_ids:[],exhibit_store_ids:[],exhibit_edit_store_ids:[],graphics_access:false,graphics_manage:false,accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false};
  if(b.password!==undefined){if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'Usa una contraseña de entre 12 y 256 caracteres.');changes.password=b.password;}
  if(!Object.keys(changes).length)throw new PortalError(400,'No hay cambios para guardar.');
  const u=await supa('/auth/v1/admin/users/'+p[1],{method:'PUT',body:JSON.stringify(changes)});return json({user:safeUser(u)});}
