@@ -65,7 +65,7 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-function providerDocumentPermission(u:any){if(u.app_metadata?.role==='admin')return 'edit';const v=u.app_metadata?.provider_document_permission;return ['none','view','edit'].includes(v)?v:'none';}
+function providerDocumentPermission(u:any){if(u.app_metadata?.role==='admin')return 'edit';if(u.app_metadata?.role==='viewer')return 'view';const v=u.app_metadata?.provider_document_permission;return ['none','view','edit'].includes(v)?v:'none';}
 function validateProviderDocumentPermission(v:unknown){if(v!=='none'&&v!=='view'&&v!=='edit')throw new PortalError(400,'Permiso de Control documental no válido.');return v;}
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
