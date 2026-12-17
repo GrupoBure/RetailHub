@@ -71,7 +71,7 @@ await check('accessory authorization covers metadata and attached PDF, including
  assert.equal((await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision})).status,403);
  role='admin';const grant=await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision});assert.equal(grant.status,200);
  const second=(await grant.json()).accessory;
- role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);const visibleAccessory=(await visible.json()).accessory;assert.equal(visibleAccessory.readers,undefined);assert.equal(visibleAccessory.pdf_name,'04 Rack para lavabo.pdf');assert.equal(visibleAccessory.pdf_path,'/Retail Hub/Portal/_accesorios/imagenes/'+pdf);
+ role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);const visibleAccessory=(await visible.json()).accessory;assert.equal(visibleAccessory.readers,undefined);assert.equal(visibleAccessory.pdf_name,'04 Rack para lavabo.pdf');assert.equal(visibleAccessory.pdf_path,undefined);
  assert.equal((await accessory('DEMO-1/archivo/'+pdf)).status,200);
  assert.equal((await accessory('DEMO-1/archivo/'+asset)).status,404);
  role='admin';assert.equal((await accessory('DEMO-1','PATCH',{...data,revision:second.revision})).status,200);
@@ -80,7 +80,8 @@ await check('accessory authorization covers metadata and attached PDF, including
 await check('accessory module permissions independently protect view, create, edit and delete',async()=>{
  const data={name:'Permisos por módulo',details:'Prueba',pdf:'',images:[],readers:[]};
  role='reader';accessoryMeta={accessories_view_all:true};
- const list=await accessory('');assert.equal(list.status,200);const listed=(await list.json()).accessories.find(a=>a.code==='DEMO-1');assert.ok(listed);assert.equal(listed.pdf_name,'04 Rack para lavabo.pdf');assert.match(listed.pdf_path,/^\/Retail Hub\/Portal\/_accesorios\/imagenes\/.+\.pdf$/);
+ const list=await accessory('');assert.equal(list.status,200);const listed=(await list.json()).accessories.find(a=>a.code==='DEMO-1');assert.ok(listed);assert.equal(listed.pdf_name,'04 Rack para lavabo.pdf');assert.equal(listed.has_pdf,true);assert.equal(listed.pdf_path,undefined);
+ role='admin';const adminList=(await (await accessory('')).json()).accessories.find(a=>a.code==='DEMO-1');assert.match(adminList.pdf_path,/^\/Retail Hub\/Portal\/_accesorios\/imagenes\/.+\.pdf$/);const adminCard=(await (await accessory('DEMO-1')).json()).accessory;assert.equal(adminCard.pdf_path,adminList.pdf_path);role='reader';
  assert.equal((await accessory('DEMO-2','POST',data)).status,403);
  accessoryMeta={accessories_view_all:true,accessories_create:true};
  const created=await accessory('DEMO-2','POST',data);assert.equal(created.status,201);let card=(await created.json()).accessory;
@@ -96,4 +97,11 @@ await check('accessory module permissions independently protect view, create, ed
  assert.equal((await accessory('')).status,200);
  assert.equal((await accessory('DEMO-3','POST',data)).status,403);
  role='admin';accessoryMeta={};
+});
+await check('accessory code can be corrected without losing its PDF or permissions',async()=>{
+ role='admin';accessoryMeta={};const data={name:'Código corregible',details:'Prueba',pdf:'',pdf_name:'',images:[],readers:[uid]};
+ const created=await accessory('CODIGO-ANTERIOR','POST',data);assert.equal(created.status,201);const card=(await created.json()).accessory;
+ const renamed=await accessory('CODIGO-ANTERIOR','PATCH',{...data,code:'CODIGO-CORRECTO',revision:card.revision});assert.equal(renamed.status,200);const updated=(await renamed.json()).accessory;assert.equal(updated.code,'CODIGO-CORRECTO');assert.deepEqual(updated.readers,[uid]);
+ assert.equal((await accessory('CODIGO-ANTERIOR')).status,404);assert.equal((await accessory('CODIGO-CORRECTO')).status,200);
+ assert.equal((await accessory('CODIGO-CORRECTO','DELETE',{confirm_code:'CODIGO-CORRECTO',revision:updated.revision})).status,200);
 });

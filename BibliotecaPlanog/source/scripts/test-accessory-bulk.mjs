@@ -4,6 +4,6 @@ assert.equal(m.accessoryPdfName('04 Rack para lavabo.pdf'),'04 Rack para lavabo'
 assert.equal(m.accessoryCodeFromPdf('04 Rack para lavabo.pdf'),'04');
 assert.equal(m.accessoryCodeFromPdf('Rack para lavabo.pdf'),'RACK-PARA-LAVABO');
 assert.equal(m.accessoryBulkIssue('04','Rack',['04'],[]),'');
-assert.match(m.accessoryBulkIssue('04','Rack',['04','04'],[]),/repetido/);
+assert.match(m.accessoryBulkIssue('04','Rack',['04','04'],[]),/ambos renglones/);
 assert.match(m.accessoryBulkIssue('04','Rack',['04'],['04']),/existe/);
 console.log('Accessory bulk naming and validation passed.');

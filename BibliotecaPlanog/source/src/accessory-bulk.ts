@@ -10,7 +10,7 @@ export function accessoryBulkIssue(code:string,name:string,otherCodes:string[],e
  const normalized=code.trim().toUpperCase();
  if(!/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(normalized))return 'Corrige el código.';
  if(!name.trim()||name.trim().length>160)return 'Corrige el nombre.';
- if(otherCodes.filter(value=>value.trim().toUpperCase()===normalized).length>1)return 'El código está repetido en esta carga.';
+ if(otherCodes.filter(value=>value.trim().toUpperCase()===normalized).length>1)return 'Código repetido: escribe el código correcto en ambos renglones.';
  if(existingCodes.some(value=>value.trim().toUpperCase()===normalized))return 'Este código ya existe en el catálogo.';
  return '';
 }
