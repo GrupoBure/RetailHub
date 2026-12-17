@@ -978,7 +978,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  const root=config().root+'/_accesorios',admin=user.app_metadata.role==='admin',code=p[1];
  if(p.length===2&&p[1]==='access'&&r.method==='GET')return json({view_all:accessoryPermission(user,'view'),create:accessoryPermission(user,'create'),edit:accessoryPermission(user,'edit'),delete:accessoryPermission(user,'delete')});
  if(p.length===1&&r.method==='GET'){
-  const path=root+'/registros', accessories:{code:string;name:string;pdf_path:string}[]=[];
+  const path=root+'/registros', accessories:{code:string;name:string;pdf_name:string;pdf_path:string}[]=[];
   let listing:any;
   try{listing=await dbx('files/list_folder',{path,recursive:false,limit:100});}
   catch(e){if(e instanceof DropboxNotFound)return json({accessories});throw e;}
@@ -989,7 +989,7 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
      let data:any;
      try{data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:e.id}),32000)));}
      catch(err){if(err instanceof SyntaxError||err instanceof DropboxNotFound)return;throw err;}
-     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name,pdf_path:typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:''});
+     if(data?.code===e.name.slice(0,-5)&&typeof data.name==='string'&&Array.isArray(data.images)&&Array.isArray(data.readers)&&accessoryCanRead(user,data))accessories.push({code:data.code,name:data.name,pdf_name:typeof data.pdf_name==='string'?data.pdf_name:'',pdf_path:typeof data.pdf==='string'&&data.pdf.endsWith('.pdf')?root+'/imagenes/'+data.pdf:''});
     }));
    }
    if(!listing.has_more)break;
@@ -1014,18 +1014,18 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
   if(!accessoryPermission(user,creating?'create':'edit'))throw new PortalError(403,creating?'No tienes permiso para crear accesorios.':'No tienes permiso para modificar accesorios.');
   const b=await bodyJSON(r,32000);
   const name=typeof b.name==='string'?b.name.trim():'',details=typeof b.details==='string'?b.details.trim():'';
-  const pdf=b.pdf||'',images=b.images;
+  const pdf=b.pdf||'',pdf_name=typeof b.pdf_name==='string'?b.pdf_name.trim():'',images=b.images;
   let previous:any=null;
   if(!creating){
    try{const existing=await dbx('files/get_metadata',{path});previous=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:existing.id}),32000)));}
    catch(e){if(e instanceof DropboxNotFound)throw new PortalError(404,'Accesorio no disponible.');throw e;}
   }
   const readers=admin&&Array.isArray(b.readers)?b.readers:Array.isArray(previous?.readers)?previous.readers:[];
-  if(!name||name.length>160||details.length>6000||!Array.isArray(images)||images.length>12||images.some(x=>!accessoryAsset(x)||x.endsWith('.pdf'))||new Set(images).size!==images.length||(pdf&&(!accessoryAsset(pdf)||!pdf.endsWith('.pdf')))||!Array.isArray(readers)||readers.length>500||readers.some(x=>!uuid(x)))throw new PortalError(400,'Revisa los datos, archivos y permisos del accesorio.');
+  if(!name||name.length>160||details.length>6000||!Array.isArray(images)||images.length>12||images.some(x=>!accessoryAsset(x)||x.endsWith('.pdf'))||new Set(images).size!==images.length||(pdf&&(!accessoryAsset(pdf)||!pdf.endsWith('.pdf')))||(pdf_name&&(!pdf||pdf_name.length>180||/[\/\\\u0000-\u001f]/.test(pdf_name)||!pdf_name.toLowerCase().endsWith('.pdf')))||!Array.isArray(readers)||readers.length>500||readers.some(x=>!uuid(x)))throw new PortalError(400,'Revisa los datos, archivos y permisos del accesorio.');
   if(r.method==='PATCH'&&(typeof b.revision!=='string'||!b.revision))throw new PortalError(409,'Vuelve a abrir la ficha antes de guardar.');
   await ensureExhibitFolders(root);
   for(const asset of [...images,...(pdf?[pdf]:[])]){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file'||f.path_lower!==(root+'/imagenes/'+asset).toLowerCase())throw new PortalError(400,'Un archivo de la ficha no está disponible.');}
-  const data={code,name,details,pdf,images,readers:[...new Set(readers)]};
+  const data={code,name,details,pdf,pdf_name,images,readers:[...new Set(readers)]};
   const meta=await exhibitWrite(path,new TextEncoder().encode(JSON.stringify(data)),r.method==='PATCH'?b.revision:undefined);
   return json({accessory:{...data,revision:meta.rev}},r.method==='POST'?201:200);
  }

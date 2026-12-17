@@ -64,14 +64,14 @@ console.log('Exhibitor model and '+checks+' API scenarios passed with mocked Dro
 const accessory=(path,method='GET',body,type='application/json')=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/accessories/'+path,{method,headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':type},body:body===undefined?undefined:type==='application/json'?JSON.stringify(body):body}));
 await check('accessory authorization covers metadata and attached PDF, including revocation',async()=>{
  const upload=await accessory('archivo','POST',new TextEncoder().encode('%PDF-1.7\n'), 'application/pdf');assert.equal(upload.status,201);
- const {asset:pdf}=await upload.json(),data={name:'Accesorio de prueba',details:'Plano propio',pdf,images:[],readers:[]};
+ const {asset:pdf}=await upload.json(),data={name:'Accesorio de prueba',details:'Plano propio',pdf,pdf_name:'04 Rack para lavabo.pdf',images:[],readers:[]};
  const created=await accessory('DEMO-1','POST',data);assert.equal(created.status,201);
  const first=(await created.json()).accessory;
  role='reader';assert.equal((await accessory('DEMO-1')).status,404);assert.equal((await accessory('DEMO-1/archivo/'+pdf)).status,404);
  assert.equal((await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision})).status,403);
  role='admin';const grant=await accessory('DEMO-1','PATCH',{...data,readers:[uid],revision:first.revision});assert.equal(grant.status,200);
  const second=(await grant.json()).accessory;
- role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);const visibleAccessory=(await visible.json()).accessory;assert.equal(visibleAccessory.readers,undefined);assert.equal(visibleAccessory.pdf_path,'/Retail Hub/Portal/_accesorios/imagenes/'+pdf);
+ role='reader';const visible=await accessory('DEMO-1');assert.equal(visible.status,200);const visibleAccessory=(await visible.json()).accessory;assert.equal(visibleAccessory.readers,undefined);assert.equal(visibleAccessory.pdf_name,'04 Rack para lavabo.pdf');assert.equal(visibleAccessory.pdf_path,'/Retail Hub/Portal/_accesorios/imagenes/'+pdf);
  assert.equal((await accessory('DEMO-1/archivo/'+pdf)).status,200);
  assert.equal((await accessory('DEMO-1/archivo/'+asset)).status,404);
  role='admin';assert.equal((await accessory('DEMO-1','PATCH',{...data,revision:second.revision})).status,200);
@@ -80,7 +80,7 @@ await check('accessory authorization covers metadata and attached PDF, including
 await check('accessory module permissions independently protect view, create, edit and delete',async()=>{
  const data={name:'Permisos por módulo',details:'Prueba',pdf:'',images:[],readers:[]};
  role='reader';accessoryMeta={accessories_view_all:true};
- const list=await accessory('');assert.equal(list.status,200);const listed=(await list.json()).accessories.find(a=>a.code==='DEMO-1');assert.ok(listed);assert.match(listed.pdf_path,/^\/Retail Hub\/Portal\/_accesorios\/imagenes\/.+\.pdf$/);
+ const list=await accessory('');assert.equal(list.status,200);const listed=(await list.json()).accessories.find(a=>a.code==='DEMO-1');assert.ok(listed);assert.equal(listed.pdf_name,'04 Rack para lavabo.pdf');assert.match(listed.pdf_path,/^\/Retail Hub\/Portal\/_accesorios\/imagenes\/.+\.pdf$/);
  assert.equal((await accessory('DEMO-2','POST',data)).status,403);
  accessoryMeta={accessories_view_all:true,accessories_create:true};
  const created=await accessory('DEMO-2','POST',data);assert.equal(created.status,201);let card=(await created.json()).accessory;
