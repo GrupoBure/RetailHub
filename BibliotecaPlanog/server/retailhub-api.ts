@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'provider-pending-3';
+const API_BUILD = 'mounting-evidence-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -72,7 +72,7 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':u.app_metadata?.role==='viewer'?'viewer':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),accessories_view_all:accessoryPermission(u,'view'),accessories_create:accessoryPermission(u,'create'),accessories_edit:accessoryPermission(u,'edit'),accessories_delete:accessoryPermission(u,'delete'),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true)});
+export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':u.app_metadata?.role==='viewer'?'viewer':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),accessories_view_all:accessoryPermission(u,'view'),accessories_create:accessoryPermission(u,'create'),accessories_edit:accessoryPermission(u,'edit'),accessories_delete:accessoryPermission(u,'delete'),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true),mounting_worker_store_ids:mountGrant(u,false),mounting_supervisor_store_ids:mountGrant(u,true)});
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
 export {email};
@@ -117,6 +117,9 @@ export async function content(path:string,args:any,body:BodyInit|null=null,range
 }
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 function storeIds(u:any):string[]{return Array.isArray(u?.app_metadata?.store_ids)?[...new Set((u.app_metadata.store_ids.filter(uuid) as string[]).map(v=>v.toLowerCase()))]:[];}
+function mountGrant(u:any,supervisor:boolean):string[]{const values=u?.app_metadata?.[supervisor?'mounting_supervisor_store_ids':'mounting_worker_store_ids'];return Array.isArray(values)?[...new Set((values.filter(uuid) as string[]).map(v=>v.toLowerCase()))]:[];}
+function mountAllowed(u:any,id:string,supervisor:boolean){return u.app_metadata.role==='admin'||(!portalViewer(u)&&mountGrant(u,supervisor).includes(id));}
+function mountStoreIds(u:any){return [...new Set([...storeIds(u),...mountGrant(u,false),...mountGrant(u,true)])];}
 function quoteStoreIds(u:any,approve=false):string[]{const values=u?.app_metadata?.[approve?'quote_approve_store_ids':'quote_view_store_ids'];return Array.isArray(values)?[...new Set((values.filter(uuid) as string[]).map(v=>v.toLowerCase()))]:[];}
 async function validateQuotePermissions(b:any,current:any={}){
  if(b.quote_approval===true)throw new PortalError(400,'Actualiza el portal y selecciona las tiendas donde podrá ver y autorizar cotizaciones.');
@@ -150,7 +153,7 @@ async function saveStoreFolder(e:any){
 }
 async function requireStore(id:unknown,user:any,scope='library'){
  if(!uuid(id))throw new PortalError(404,'Tienda no disponible.');
- if(user.app_metadata.role!=='admin'&&!portalViewer(user)&&!(scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):storeIds(user)).includes(id))throw new PortalError(404,'Tienda no disponible.');
+ if(user.app_metadata.role!=='admin'&&!portalViewer(user)&&!(scope==='quotes'?quoteStoreIds(user):scope==='exhibitors'?exhibitStoreIds(user):scope==='mounting'?mountStoreIds(user):storeIds(user)).includes(id))throw new PortalError(404,'Tienda no disponible.');
  const rows=await supa('/rest/v1/rh_stores?id=eq.'+id+'&select=id,name,dropbox_id,path_lower,enabled');const store=rows[0];
  if(!store||!store.enabled)throw new PortalError(404,'Tienda no disponible.');return store;
 }
@@ -1101,8 +1104,16 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
  throw new PortalError(404,'Ruta de exhibidores no disponible.');
 }
 
-export type MountZone={id:string;number:string;family:string;x:number;y:number;w:number;h:number;stage:0|1|2|3;note:string};
-export type MountData={name:string;image:string;original:string;zones:MountZone[]};
+export type MountEvent={kind:'submitted'|'approved'|'adjust'|'reopened';at:string;by:string;userId:string;note:string;photos?:string[]};
+export type MountStep=MountEvent[];
+export const MOUNT_WORKFLOW='evidence-v1';
+export const EVIDENCE_STAGES=['Armado','Planogramado','Etiquetado'];
+export const EVIDENCE_LABELS=['Sin avance','Armado validado','Planogramado validado','Etiquetado validado'];
+export function stepStatus(events:MountStep=[]){return events.at(-1)?.kind||'pending';}
+export function approvedStage(steps:MountStep[]=[]):0|1|2|3{let n=0;while(n<3&&stepStatus(steps[n])==='approved')n++;return n as 0|1|2|3;}
+export function stagePhotos(events:MountStep=[]){return [...events].reverse().find(e=>e.kind==='submitted')?.photos||[];}
+export type MountZone={id:string;number:string;family:string;x:number;y:number;w:number;h:number;stage:0|1|2|3;note:string;steps?:MountStep[]};
+export type MountData={name:string;image:string;original:string;zones:MountZone[];workflow?:typeof MOUNT_WORKFLOW};
 export type MountRecord={id:string;revision:string;updatedAt:string;data:MountData};
 export const MOUNT_STAGES=['Sin avance','Accesorios colocados','Producto colocado','Precios colocados'];
 export const MOUNT_COLORS=['#64748b','#eab308','#16a34a','#2563eb'];
@@ -1113,7 +1124,15 @@ export function validateMount(value:unknown):MountData{
  if(!v||!text(v.name,120)||!v.name.trim()||!asset(v.image)||!v.image||!/\.(jpg|png|webp)$/.test(v.image)||!asset(v.original)||!Array.isArray(v.zones)||v.zones.length>1000)fail();
  const ids=new Set(),numbers=new Set();
  const zones=v.zones.map(z=>{if(!z||!text(z.id,60)||!/^[a-zA-Z0-9-]+$/.test(z.id)||ids.has(z.id)||!text(z.number,30)||!z.number.trim()||numbers.has(z.number.trim().toLowerCase())||!text(z.family,120)||!text(z.note,1500)||![0,1,2,3].includes(z.stage)||![z.x,z.y,z.w,z.h].every(n=>typeof n==='number'&&Number.isFinite(n))||z.x<0||z.y<0||z.w<.002||z.h<.002||z.x+z.w>1.000001||z.y+z.h>1.000001)fail();ids.add(z.id);numbers.add(z.number.trim().toLowerCase());return {id:z.id,number:z.number.trim(),family:z.family.trim(),note:z.note,stage:z.stage,x:z.x,y:z.y,w:z.w,h:z.h};});
- return {name:v.name.trim(),image:v.image,original:v.original,zones};
+ if(v.workflow!==undefined&&v.workflow!==MOUNT_WORKFLOW)fail();
+ if(v.workflow===MOUNT_WORKFLOW){
+  for(let i=0;i<zones.length;i++){
+   const raw=v.zones[i].steps??[[],[],[]];if(!Array.isArray(raw)||raw.length!==3)fail();
+   const steps=raw.map(events=>{if(!Array.isArray(events)||events.length>500)fail();return events.map(e=>{if(!e||!['submitted','approved','adjust','reopened'].includes(e.kind)||!text(e.at,40)||!text(e.by,100)||!text(e.userId,60)||!text(e.note,1500))fail();if(e.kind==='submitted'&&(!Array.isArray(e.photos)||e.photos.length<1||e.photos.length>3||new Set(e.photos).size!==e.photos.length||!e.photos.every(x=>/^[a-f0-9-]{36}\.jpg$/.test(x))))fail();return {kind:e.kind,at:e.at,by:e.by,userId:e.userId,note:e.note,...(e.kind==='submitted'?{photos:e.photos}: {})};});});
+   Object.assign(zones[i],{steps,stage:approvedStage(steps)});
+  }
+ }
+ return {name:v.name.trim(),image:v.image,original:v.original,zones,...(v.workflow===MOUNT_WORKFLOW?{workflow:MOUNT_WORKFLOW}: {})};
 }
 export function mountStage(checked:boolean,index:1|2|3,current:0|1|2|3):0|1|2|3{return (checked?index:Math.min(current,index-1)) as 0|1|2|3;}
 
@@ -1123,8 +1142,8 @@ async function mountFolders(root:string){for(const path of [root,root+'/registro
 async function mountRead(root:string,id:string):Promise<MountRecord>{
  if(!uuid(id))throw new PortalError(404,'Plano no disponible.');
  let meta:any;try{meta=await dbx('files/get_metadata',{path:root+'/registros/'+id+'.json'});}catch(e){if(e instanceof DropboxNotFound)throw new PortalError(404,'Plano no disponible.');throw e;}
- if(meta['.tag']!=='file'||meta.size>800000)throw new PortalError(404,'Plano no disponible.');
- const bytes=await bounded(await content('files/download',{path:meta.id}),800000);let data:MountData;try{data=validateMount(JSON.parse(new TextDecoder().decode(bytes)).data);}catch{throw new PortalError(502,'No se pudo leer el plano de montaje.');}
+ if(meta['.tag']!=='file'||meta.size>8000000)throw new PortalError(404,'Plano no disponible.');
+ const bytes=await bounded(await content('files/download',{path:meta.id}),8000000);let data:MountData;try{data=validateMount(JSON.parse(new TextDecoder().decode(bytes)).data);}catch{throw new PortalError(502,'No se pudo leer el plano de montaje.');}
  return {id,revision:meta.rev,updatedAt:meta.server_modified,data};
 }
 async function mountWrite(path:string,bytes:Uint8Array,revision?:string){
@@ -1134,8 +1153,13 @@ async function mountWrite(path:string,bytes:Uint8Array,revision?:string){
 }
 async function mountingRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
- if(method!=='GET')membership(user,true);
- const store=await requireStore(query.get('store'),user),root=await mountRoot(store);
+ if(p.length===2&&p[1]==='stores'&&method==='GET'){
+  const rows=await supa('/rest/v1/rh_stores?select=id,name,enabled&enabled=eq.true');
+  return json({stores:rows.filter((s:any)=>user.app_metadata.role==='admin'||portalViewer(user)||mountStoreIds(user).includes(s.id)).map(safeStore)});
+ }
+ const evidenceRoute=p.length>=5&&p[2]==='zone';
+ if(method!=='GET'&&!evidenceRoute)membership(user,true);
+ const store=await requireStore(query.get('store'),user,'mounting'),root=await mountRoot(store);
  if(p.length===1&&method==='GET'){
   let page:any;try{page=await dbx('files/list_folder',{path:root+'/registros',limit:100});}catch(e){if(e instanceof DropboxNotFound)return json({plans:[]});throw e;}
   const plans=[];for(;;){for(const f of page.entries){const id=String(f.name).replace(/\.json$/,'');if(f['.tag']!=='file'||!uuid(id))continue;const rec=await mountRead(root,id);plans.push({id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,total:rec.data.zones.length,complete:rec.data.zones.filter(z=>z.stage===3).length});}if(!page.has_more)break;page=await dbx('files/list_folder/continue',{cursor:page.cursor});}return json({plans});
@@ -1146,10 +1170,50 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   await mountFolders(root);const asset=crypto.randomUUID()+'.'+(pdf?'pdf':mime==='image/jpeg'?'jpg':mime==='image/png'?'png':'webp');await mountWrite(root+'/archivos/'+asset,bytes);return json({asset},201);
  }
  if(p.length===1&&method==='POST'){
-  const b=await bodyJSON(r,800000);let data:MountData;try{data=validateMount(b.data);}catch(e){throw new PortalError(400,(e as Error).message);}await mountFolders(root);for(const asset of [data.image,data.original].filter(Boolean))await dbx('files/get_metadata',{path:root+'/archivos/'+asset});
+  const b=await bodyJSON(r,800000);let data:MountData;try{data=validateMount({...b.data,workflow:MOUNT_WORKFLOW,zones:b.data?.zones?.map((z:any)=>({...z,stage:0,steps:[[],[],[]]}))});}catch(e){throw new PortalError(400,(e as Error).message);}await mountFolders(root);for(const asset of [data.image,data.original].filter(Boolean))await dbx('files/get_metadata',{path:root+'/archivos/'+asset});
   const id=crypto.randomUUID(),meta=await mountWrite(root+'/registros/'+id+'.json',new TextEncoder().encode(JSON.stringify({data})));return json({record:{id,revision:meta.rev,updatedAt:meta.server_modified,data}},201);
  }
  const rec=await mountRead(root,p[1]);
+ if(evidenceRoute){
+  if(rec.data.workflow!==MOUNT_WORKFLOW)throw new PortalError(409,'Este plano conserva el procedimiento histórico.');
+  const zone=rec.data.zones.find(z=>z.id===p[3]),index=Number(p[4]);if(!zone||!Number.isInteger(index)||index<0||index>2||String(index)!==p[4])throw new PortalError(404,'Etapa no disponible.');
+  const steps=zone.steps!,events=steps[index],status=stepStatus(events),action=p[5],active=index===zone.stage;
+  if(method==='GET'&&action==='photo'&&p.length===7){const photo=p[6];if(!events.some(e=>e.photos?.includes(photo)))throw new PortalError(404,'Evidencia no disponible.');return json({url:await dropboxDelivery(root+'/archivos/'+photo)});}
+  if(method!=='POST'||p.length!==6)throw new PortalError(404,'Acción no disponible.');
+  const worker=action==='upload'||action==='submit',supervisor=['approve','adjust','reopen'].includes(action);
+  if(!worker&&!supervisor)throw new PortalError(404,'Acción no disponible.');
+  if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
+  const b=await bodyJSON(r,20000);if(b.stageVersion!==events.length)throw new PortalError(409,'El plano cambió. Actualiza y vuelve a intentar.');
+  if(worker&&(!active||!['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'Esta etapa no está disponible para cargar evidencia.');
+  if(action==='upload'){
+   const photo=crypto.randomUUID()+'.jpg',path=root+'/archivos/'+photo;
+   const link=await dbx('files/get_temporary_upload_link',{commit_info:{path,mode:'add',autorename:false,mute:true,strict_conflict:true},duration:900});
+   const ticket=await encrypted(JSON.stringify({purpose:'mount-evidence',user:user.id,store:store.id,plan:rec.id,zone:zone.id,index,stageVersion:events.length,photo,exp:Date.now()+900000}));
+   return json({url:link.link,ticket});
+  }
+  const note=typeof b.note==='string'?b.note.trim():'';if(note.length>1500||(['adjust','reopen'].includes(action)&&!note))throw new PortalError(400,'Escribe una nota de corrección o reapertura (máximo 1500 caracteres).');
+  const event={at:new Date().toISOString(),by:String(safeUser(user).name||user.id).slice(0,100),userId:user.id,note};
+  if(action==='submit'){
+   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3)throw new PortalError(400,'Carga de una a tres fotos.');
+   const photos:string[]=[];
+   for(const ticket of b.tickets){let v:any;try{v=JSON.parse(await encrypted(ticket,true));}catch{throw new PortalError(400,'Evidencia no válida.');}
+    if(v.purpose!=='mount-evidence'||v.user!==user.id||v.store!==store.id||v.plan!==rec.id||v.zone!==zone.id||v.index!==index||v.stageVersion!==events.length||v.exp<Date.now()||!/^([a-f0-9-]{36})\.jpg$/.test(v.photo)||photos.includes(v.photo)||steps.some(es=>es.some(e=>e.photos?.includes(v.photo))))throw new PortalError(400,'La evidencia no pertenece a esta etapa o ya se utilizó.');
+    const meta=await dbx('files/get_metadata',{path:root+'/archivos/'+v.photo});if(meta['.tag']!=='file'||meta.size<1||meta.size>10000000)throw new PortalError(400,'La foto no existe o supera 10 MB.');photos.push(v.photo);
+   }
+   events.push({...event,kind:'submitted',photos});
+  }else if(action==='reopen'){
+   if(status!=='approved')throw new PortalError(409,'Solo se puede reabrir una etapa aprobada.');
+   for(let i=index;i<3;i++)if(steps[i].length)steps[i].push({...event,kind:'reopened',note:i===index?note:'Reapertura por corrección de una etapa anterior: '+note.slice(0,1400)});
+  }else{
+   if(!active||status!=='submitted')throw new PortalError(409,'Primero se necesita evidencia pendiente de validación.');
+   events.push({...event,kind:action==='approve'?'approved':'adjust'});
+  }
+  zone.stage=approvedStage(steps);
+  if(steps.some(es=>es.length>500))throw new PortalError(413,'La etapa alcanzó su límite de historial.');const bytes=new TextEncoder().encode(JSON.stringify({data:rec.data}));if(bytes.length>8000000)throw new PortalError(413,'El historial del plano alcanzó su límite.');
+  const meta=await mountWrite(root+'/registros/'+rec.id+'.json',bytes,rec.revision);
+  return json({record:{...rec,revision:meta.rev,updatedAt:meta.server_modified}});
+ }
+
  if(p.length===2&&method==='GET')return json({record:rec});
  if(p.length===3&&p[2]==='image'&&method==='GET'){
   if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(root+'/archivos/'+rec.data.image)});
@@ -1158,8 +1222,13 @@ async function mountingRoutes(r:Request,p:string[],user:any){
  if(p.length===3&&p[2]==='original'&&method==='GET'){const asset=rec.data.original||rec.data.image;const link=await dbx('files/get_temporary_link',{path:root+'/archivos/'+asset});return json({url:link.link});}
  if(p.length===2&&(method==='PATCH'||method==='DELETE')){
   const b=await bodyJSON(r,800000);if(b.revision!==rec.revision)throw new PortalError(409,'Otra persona actualizó este plano. Recarga antes de guardar.');
-  if(method==='DELETE'){if(b.confirm_name!==rec.data.name)throw new PortalError(400,'Confirma el nombre del plano.');await dbx('files/delete_v2',{path:root+'/registros/'+rec.id+'.json',parent_rev:rec.revision});return json({ok:true});}
-  let data:MountData;try{data=validateMount(b.data);}catch(e){throw new PortalError(400,(e as Error).message);}for(const asset of [data.image,data.original].filter(Boolean))await dbx('files/get_metadata',{path:root+'/archivos/'+asset});
+  if(method==='DELETE'){if(rec.data.workflow===MOUNT_WORKFLOW&&rec.data.zones.some(z=>z.steps?.some(e=>e.length)))throw new PortalError(409,'No se puede eliminar un plano con historial de evidencias.');if(b.confirm_name!==rec.data.name)throw new PortalError(400,'Confirma el nombre del plano.');await dbx('files/delete_v2',{path:root+'/registros/'+rec.id+'.json',parent_rev:rec.revision});return json({ok:true});}
+  let data:MountData;try{
+   if(rec.data.workflow===MOUNT_WORKFLOW){
+    if(rec.data.zones.some(z=>z.steps?.some(e=>e.length)&&!b.data?.zones?.some((n:any)=>n.id===z.id)))throw Error('No puedes eliminar una góndola que tenga historial.');
+    data=validateMount({...b.data,workflow:MOUNT_WORKFLOW,zones:b.data?.zones?.map((z:any)=>({...z,stage:0,steps:rec.data.zones.find(n=>n.id===z.id)?.steps??[[],[],[]]}))});
+   }else data=validateMount({...b.data,workflow:undefined});
+  }catch(e){throw new PortalError(400,(e as Error).message);}for(const asset of [data.image,data.original].filter(Boolean))await dbx('files/get_metadata',{path:root+'/archivos/'+asset});
   const meta=await mountWrite(root+'/registros/'+rec.id+'.json',new TextEncoder().encode(JSON.stringify({data})),rec.revision);return json({record:{id:rec.id,revision:meta.rev,updatedAt:meta.server_modified,data}});
  }
  throw new PortalError(404,'Ruta de montaje no disponible.');
@@ -1227,7 +1296,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1528,7 +1597,7 @@ async function handleRequest(r:Request){
  await requireUser(r,true);
  const b:any=await bodyJSON(r);const viewerRole=b.role==='viewer';const assignedStores=viewerRole?[]:await validateStoreIds(b.store_ids??[]);const quotePermissions=viewerRole?{quote_view_store_ids:[],quote_approve_store_ids:[]}:await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
  const accessoryPermissions={accessories_view_all:b.accessories_view_all===true||b.accessories_create===true||b.accessories_edit===true||b.accessories_delete===true,accessories_create:b.accessories_create===true,accessories_edit:b.accessories_edit===true,accessories_delete:b.accessories_delete===true};
- const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':viewerRole?'viewer':'reader',disabled:false,graphics_access:viewerRole?false:b.graphics_access===true||b.graphics_manage===true,graphics_manage:viewerRole?false:b.graphics_manage===true,...(viewerRole?{accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false}:accessoryPermissions),...quotePermissions,exhibit_store_ids:viewerRole?[]:await validateStoreIds(b.exhibit_store_ids??[]),exhibit_edit_store_ids:[],store_ids:assignedStores}})});
+ const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':viewerRole?'viewer':'reader',disabled:false,graphics_access:viewerRole?false:b.graphics_access===true||b.graphics_manage===true,graphics_manage:viewerRole?false:b.graphics_manage===true,...(viewerRole?{accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false}:accessoryPermissions),...quotePermissions,mounting_worker_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_worker_store_ids??[]),mounting_supervisor_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_supervisor_store_ids??[]),exhibit_store_ids:viewerRole?[]:await validateStoreIds(b.exhibit_store_ids??[]),exhibit_edit_store_ids:[],store_ids:assignedStores}})});
  return json({user:safeUser(u)},201);}
  if(p[0]==='users'&&p.length===2&&(method==='PATCH'||method==='DELETE')){
  await requireUser(r,true);
@@ -1546,6 +1615,7 @@ async function handleRequest(r:Request){
  if(b.role!==undefined&&b.role!=='admin'&&b.role!=='reader'&&b.role!=='viewer')throw new PortalError(400,'Permisos no válidos.');
  if(b.store_ids!==undefined)changes.app_metadata={...target.app_metadata,store_ids:await validateStoreIds(b.store_ids)};
  if(b.quote_view_store_ids!==undefined||b.quote_approve_store_ids!==undefined||b.quote_approval!==undefined){changes.app_metadata={...(changes.app_metadata||target.app_metadata),...await validateQuotePermissions(b,target.app_metadata)};}
+ for(const key of ['mounting_worker_store_ids','mounting_supervisor_store_ids'])if(b[key]!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),[key]:await validateStoreIds(b[key])};
  if(b.exhibit_store_ids!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids)};
  if(b.graphics_access!==undefined){if(typeof b.graphics_access!=='boolean')throw new PortalError(400,'Permiso de Gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_access:b.graphics_access,...(!b.graphics_access?{graphics_manage:false}:{})};}
  if(b.graphics_manage!==undefined){if(typeof b.graphics_manage!=='boolean')throw new PortalError(400,'Permiso de administración de gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_manage:b.graphics_manage,...(b.graphics_manage?{graphics_access:true}:{})};}
@@ -1556,7 +1626,7 @@ async function handleRequest(r:Request){
   changes.app_metadata=next;
  }
  if(typeof b.enabled==='boolean'||b.role!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),...(typeof b.enabled==='boolean'?{disabled:!b.enabled}:{}),...(b.role!==undefined?{role:b.role}:{})};
- if(b.role==='viewer')changes.app_metadata={...(changes.app_metadata||target.app_metadata),role:'viewer',store_ids:[],quote_view_store_ids:[],quote_approve_store_ids:[],exhibit_store_ids:[],exhibit_edit_store_ids:[],graphics_access:false,graphics_manage:false,accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false};
+ if(b.role==='viewer')changes.app_metadata={...(changes.app_metadata||target.app_metadata),role:'viewer',mounting_worker_store_ids:[],mounting_supervisor_store_ids:[],store_ids:[],quote_view_store_ids:[],quote_approve_store_ids:[],exhibit_store_ids:[],exhibit_edit_store_ids:[],graphics_access:false,graphics_manage:false,accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false};
  if(b.password!==undefined){if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'Usa una contraseña de entre 12 y 256 caracteres.');changes.password=b.password;}
  if(!Object.keys(changes).length)throw new PortalError(400,'No hay cambios para guardar.');
  const u=await supa('/auth/v1/admin/users/'+p[1],{method:'PUT',body:JSON.stringify(changes)});return json({user:safeUser(u)});}
