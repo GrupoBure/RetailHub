@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'truper-warranty-1';
+const API_BUILD = 'truper-retry-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -430,13 +430,49 @@ export function truperSearchLinks(html:string,code:string,base:string){
  for(const m of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))add(m[1],m[2],m.index||0);
  return links.sort((a,b)=>b.score-a.score).slice(0,3).map(l=>l.url);
 }
+class TruperTemporaryError extends Error { constructor(message:string,readonly retryAfter=0){super(message);} }
 export function fetchTruperProduct(code:string,source?:string,linksOnly?:false):Promise<TruperResult>;
 export function fetchTruperProduct(code:string,source:string,linksOnly:true):Promise<TruperCatalogResult>;
 export async function fetchTruperProduct(code:string,source='',linksOnly=false):Promise<TruperResult|TruperCatalogResult>{
  if(!/^\d{4,8}$/.test(code))throw Error('Escribe un código numérico de Truper.');
  if(source){const u=new URL(source);if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port)throw Error('Solo se permiten fichas oficiales de Truper.');if(!truperProductPage(source))source='';}
- const signal=AbortSignal.timeout(25000);let cookies='';
- async function request(url:string,init:RequestInit={},kind:'page'|'image'='page'){let target=truperURL(url,kind);for(let i=0;i<4;i++){const r=await fetch(target,{...init,redirect:'manual',signal,headers:{Accept:kind==='image'?'image/jpeg,image/png,image/webp':'text/html',...(cookies?{Cookie:cookies}:{}),...init.headers}});const set=r.headers.getSetCookie?.()||[];if(set.length)cookies=set.map(c=>c.split(';')[0]).join('; ');if(r.status>=300&&r.status<400){const location=r.headers.get('location');await r.body?.cancel();if(!location)throw Error('Truper devolvió una redirección incompleta.');target=truperURL(new URL(location,target).href,kind);if(r.status===301||r.status===302||r.status===303)init={};continue;}if(!r.ok){await r.body?.cancel();throw Error('Truper no permitió consultar la ficha en este momento. Intenta después o captura los datos manualmente.');}return {r,url:target};}throw Error('No se pudo abrir la ficha oficial.');}
+ const deadline=Date.now()+25000;
+ const signal=AbortSignal.timeout(25000);
+ for(let attempt=0;;attempt++){
+  try{return await lookup();}catch(e){
+   if(!(e instanceof TruperTemporaryError))throw e;
+   const delay=Math.max(500*(attempt+1),e.retryAfter);
+   if(attempt>=2||signal.aborted||Date.now()+delay+1000>=deadline)throw e;
+   await new Promise(resolve=>setTimeout(resolve,delay));
+   signal.throwIfAborted();
+  }
+ }
+ async function lookup():Promise<TruperResult|TruperCatalogResult>{
+ const cookies=new Map<string,string>();
+ async function request(url:string,init:RequestInit={},kind:'page'|'image'='page'){
+  let target=truperURL(url,kind);
+  for(let i=0;i<4;i++){
+   let r:Response;
+   try{r=await fetch(target,{...init,redirect:'manual',signal,headers:{Accept:kind==='image'?'image/jpeg,image/png,image/webp':'text/html',...(cookies.size?{Cookie:[...cookies.values()].join('; ')}:{}),...init.headers}});}
+   catch(e){if(signal.aborted)throw signal.reason;if(e instanceof TypeError&&kind==='page'){console.warn('Truper lookup: network failure');throw new TruperTemporaryError('No se pudo conectar temporalmente con Truper. Intenta más tarde.');}throw e;}
+   for(const cookie of r.headers.getSetCookie?.()||[]){
+    const pair=cookie.split(';')[0],eq=pair.indexOf('=');
+    if(eq>0){const name=pair.slice(0,eq).trim();if(/;\s*max-age=0(?:;|$)/i.test(cookie))cookies.delete(name);else cookies.set(name,pair);}
+   }
+   if(r.status>=300&&r.status<400){const location=r.headers.get('location');await r.body?.cancel();if(!location)throw Error('Truper devolvió una redirección incompleta.');target=truperURL(new URL(location,target).href,kind);if(r.status===301||r.status===302||r.status===303)init={};continue;}
+   if(!r.ok){
+    const retryHeader=r.headers.get('retry-after');
+    const retryAfter=retryHeader===null?0:/^\d+$/.test(retryHeader.trim())?Number(retryHeader)*1000:Math.max(0,Date.parse(retryHeader)-Date.now());
+    await r.body?.cancel().catch(()=>{});
+    if(kind==='page')console.warn('Truper lookup: HTTP '+r.status+' '+(init.method==='POST'?'search':'page'));
+    if(r.status===429)throw Error('Truper limitó temporalmente las consultas (HTTP 429). Espera antes de volver a buscar.');
+    if(kind==='page'&&[408,419,500,502,503,504].includes(r.status))throw new TruperTemporaryError('Truper no está disponible temporalmente (HTTP '+r.status+'). Intenta más tarde.',Number.isFinite(retryAfter)?retryAfter:Infinity);
+    throw Error('Truper no permitió consultar la ficha (HTTP '+r.status+'). Intenta más tarde o captura los datos manualmente.');
+   }
+   return {r,url:target};
+  }
+  throw Error('No se pudo abrir la ficha oficial.');
+ }
  async function bytes(r:Response,max:number){if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();throw Error('La respuesta de Truper es demasiado grande.');}const reader=r.body?.getReader();if(!reader)throw Error('Truper devolvió una respuesta vacía.');const parts:Uint8Array[]=[];let size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();throw Error('La respuesta de Truper es demasiado grande.');}parts.push(value);}const out=new Uint8Array(size);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
  async function page(url:string,init?:RequestInit){const {r,url:final}=await request(url,init);if(!/text\/html/i.test(r.headers.get('content-type')||'')){await r.body?.cancel();throw Error('Pega el enlace de la ficha HTML de Truper; el PDF no se importa automáticamente.');}return {html:new TextDecoder().decode(await bytes(r,2000000)),url:final};}
  const entry=source?truperURL(source):'https://www.truper.com/ficha_tecnica/Taladro-3-8-12-V-brushless-bateria-2Ah-TRUPER-PRO?origen=pub';
@@ -456,6 +492,7 @@ export async function fetchTruperProduct(code:string,source='',linksOnly=false):
  const imageDataUrl=await image(parsed.imageURL),drawingDataUrl=await image(parsed.drawingURL);
  if(!parsed.product.dimensions)warnings.push(drawingDataUrl?'Las medidas están en la imagen oficial adjunta; la tabla no las incluye en texto. Captura sus valores si los necesitas como datos editables.':'No se pudieron extraer medidas de la tabla. Revisa las imágenes y la ficha oficial antes de marcarlas como pendientes.');if(!parsed.product.installation)warnings.push('La ficha no publica una medida de corte identificable. No usar la medida exterior como perforación.');if(!imageDataUrl)warnings.push('Fotografía de producto pendiente.');if(!drawingDataUrl)warnings.push('Sin imagen de dimensiones disponible; se mostrará la ficha visual con los datos publicados.');
  return {product:parsed.product,imageDataUrl,drawingDataUrl,warnings};
+}
 }
 
 // Shared by browser uploads and the standalone Edge Function.
