@@ -1,9 +1,24 @@
 // Public Truper HTML only. This module is copied into the standalone Edge Function.
-export type TruperProduct={code:string;description:string;key:string;brand:string;dimensions:string;installation:string;source:string;specs:{label:string;value:string}[]};
+export type TruperWarrantySeal={url:string;label:string};
+export type TruperProduct={code:string;description:string;key:string;brand:string;dimensions:string;installation:string;source:string;warranty:string;warrantySeals:TruperWarrantySeal[];specs:{label:string;value:string}[]};
 export type TruperCatalogResult={product:TruperProduct;imageURL:string;drawingURL:string;warnings:string[]};
 export type TruperResult={product:TruperProduct;imageDataUrl:string;drawingDataUrl:string;warnings:string[]};
 export function truperText(s:string){const entities:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ',uuml:'ü',Aacute:'Á',Eacute:'É',Iacute:'Í',Oacute:'Ó',Uacute:'Ú',Ntilde:'Ñ',Uuml:'Ü',deg:'°',times:'×',Oslash:'Ø',oslash:'ø'};return s.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<!--[\s\S]*?-->/gi,' ').replace(/<[^>]*>/g,' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,n)=>{if(n[0]==='#'){const code=n[1].toLowerCase()==='x'?parseInt(n.slice(2),16):Number(n.slice(1));return code>0&&code<=0x10ffff?String.fromCodePoint(code):all;}return entities[n]??all;}).replace(/\s+/g,' ').trim();}
 export function truperURL(value:string,kind:'page'|'image'='page'){let u:URL;try{u=new URL(value);}catch{throw Error('Usa una ficha HTML oficial de Truper.');}if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||!(kind==='image'?/^\/media\/import\/imagenes\/[A-Za-z0-9_%+().-]+\.(?:jpg|png|webp)$/i.test(u.pathname):u.pathname.startsWith('/ficha_tecnica/')))throw Error('Solo se permiten fichas e imágenes oficiales de Truper.');if(kind==='image'&&(/%2f|%5c|%2e/i.test(u.pathname)||u.search))throw Error('Imagen oficial no válida.');u.hash='';return u.href;}
+// These codes are identifiers, not years: GAR-4 is the verified five-year seal.
+const verifiedWarranty:Record<string,string>={'GAR-1':'1 año','GAR-2':'2 años','GAR-3':'3 años','GAR-4':'5 años'};
+export function truperWarrantySeals(html:string,source:string):TruperWarrantySeal[]{
+ const seals:TruperWarrantySeal[]=[];
+ for(const m of html.matchAll(/<img\b[^>]*?\s(?:src|data-src)=["']([^"']+)["']/gi)){
+  try{
+   const raw=truperText(m[1]).replace(/^__DIR__\/(?:\.\.\/)+/,'https://www.truper.com/');
+   const u=new URL(raw,source),id=u.pathname.match(/^\/admin\/images\/vinietas\/(GAR[-_][A-Z0-9_-]+)\.(?:svg|png|jpg|webp)$/i)?.[1]?.toUpperCase();
+   if(!id||u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||u.search||u.hash||seals.some(x=>x.url===u.href))continue;
+   seals.push({url:u.href,label:verifiedWarranty[id]||''});if(seals.length>=8)break;
+  }catch{}
+ }
+ return seals;
+}
 export function parseTruperProduct(html:string,code:string,source:string){
  if(!/^\d{4,8}$/.test(code))throw Error('Escribe un código numérico de Truper.');
  const safe=html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<!--[\s\S]*?-->/gi,'');
@@ -17,11 +32,13 @@ export function parseTruperProduct(html:string,code:string,source:string){
  const specs:{label:string;value:string}[]=[];for(const row of specSection.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){const cells=[...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>truperText(c[1]));if(cells.length===2&&cells.every(Boolean)&&!specs.some(s=>s.label===cells[0]&&s.value===cells[1])&&specs.length<38)specs.push({label:cells[0].slice(0,150),value:cells[1].slice(0,1000)});}
  const dimensions=specs.filter(s=>/dimensi[oó]n|di[aá]metro|altura|\balto\b|ancho|largo|fondo|medida|longitud|profundidad|espesor/i.test(s.label)&&!/empaque|caja|m[aá]ster|inner|pallet|corte|empotramiento/i.test(s.label)).map(s=>s.label+': '+s.value).join('\n').slice(0,2000);
  const installation=specs.filter(s=>/corte|empotramiento|instalaci[oó]n|montaje/i.test(s.label)).map(s=>s.label+': '+s.value).join('\n').slice(0,2000);
+ const warrantySeals=truperWarrantySeals(safe,source);
+ const warranty=specs.find(s=>/^garant[ií]a(?:\s|$)/i.test(s.label))?.value||[...new Set(warrantySeals.map(s=>s.label).filter(Boolean))].join(' / ');
  const brandName=safe.match(/BibliotecaMarcas\/svg\/([a-z0-9_-]+)\.svg/i)?.[1];const brand=brandName?brandName.replace(/[-_]+/g,' ').toUpperCase().slice(0,100):'';
  const names=[...safe.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href|data-src|data-zoom-image)=["'][^"']*media\/import\/imagenes\/([^"'/?]+)\.(jpg|png|webp)["']/gi)].map(m=>({name:m[1],ext:m[2]}));
  const main=names.find(n=>n.name.toUpperCase()===key.toUpperCase()),drawing=['D','FC'].map(kind=>names.find(n=>n.name.toUpperCase().startsWith(key.toUpperCase()+'+'+kind)&&new RegExp('\\+'+kind+'\\d+$','i').test(n.name))).find(Boolean);
  const image=(n:typeof main)=>n?truperURL('https://www.truper.com/media/import/imagenes/'+n.name+'.'+n.ext,'image'):'';
- return {product:{code,description,key,brand,dimensions,installation,source:truperURL(source),specs},imageURL:image(main),drawingURL:image(drawing)};
+ return {product:{code,description,key,brand,dimensions,installation,source:truperURL(source),specs,warranty,warrantySeals},imageURL:image(main),drawingURL:image(drawing)};
 }
 export function truperProductPage(value:string){try{const u=new URL(truperURL(value));return /^\/ficha_tecnica\/[A-Za-z0-9_%()-]+(?:\.html)?$/i.test(u.pathname)&&!/^\/ficha_tecnica\/search(?:\.html)?$/i.test(u.pathname);}catch{return false;}}
 export function truperSearchLinks(html:string,code:string,base:string){
