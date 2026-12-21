@@ -33,3 +33,18 @@ const inputSource=readFileSync(new URL('../source/src/exhibit-code-input.ts',imp
 const actualLink='https://www.truper.com/ficha_tecnica/Luminario-empotrable-esferico-spot-dirigible-50-W-satin.html?code=46625&catalogo=pub';assert.deepEqual(exhibitCodeInput(actualLink),{code:'46625',source:actualLink});assert.deepEqual(exhibitCodeInput('46625'),{code:'46625',source:null});for(const bad of ['https://evil.test/ficha_tecnica/a.html?code=46625','https://user@www.truper.com/ficha_tecnica/a.html?code=46625','https://www.truper.com/ficha_tecnica/a.html?code=abc'])assert.throws(()=>exhibitCodeInput(bad));
 console.log('Automatic code-only 46625 lookup resolves the observed official data-href table row and extensionless codigo URL.');
 console.log('Pasted official 46625 URL extracts its code and retains its exact direct source.');
+
+// Observed on the live Truper 104413 search: data-href does not include .html or a code parameter.
+const drillURL='https://www.truper.com/ficha_tecnica/Taladro-3-8-12-V-brushless-bateria-2Ah-TRUPER-PRO';
+const drillSource=drillURL+'?origen=pub';
+const drillRow='<tr data-href="'+drillURL+'"><td>1</td><td><p>104413</p></td><td>A12-TAL-1</td><td>Taladro brushless</td></tr>';
+const drillHTML='<img src="/BibliotecaMarcas/svg/truper_pro.svg"><div><span>CÓDIGO:</span><span class="fw-bold">104413</span></div><div><span>CLAVE:</span><span class="fw-bold">A12-TAL-1</span></div><div class="ft-product-name">Taladro/destornillador 3/8", 12V, 1 batería 2Ah, TRUPER PRO</div><a href="https://www.truper.com/media/import/imagenes/A12-TAL-1.jpg" class="ft-main-image-link"></a><div id="espec"><table><tr><td>Torque máximo</td><td>50 Nm</td></tr><tr><td>Tensión</td><td>12 V</td></tr></table></div>';
+assert.equal(m.truperProductPage(drillURL),true);assert.equal(m.truperProductPage(drillSource),true);assert.equal(m.truperProductPage('https://www.truper.com/ficha_tecnica/search'),false);
+assert.deepEqual(m.truperSearchLinks(drillRow,'104413','https://www.truper.com/ficha_tecnica/search'),[drillURL]);
+assert.equal(m.parseTruperProduct(drillHTML,'104413',drillSource).product.brand,'TRUPER PRO');
+let drillCalls=[];globalThis.fetch=async(input,init={})=>{const u=new URL(input);drillCalls.push({url:u.href,method:init.method||'GET'});assert.ok(!u.pathname.startsWith('/media/'),'Catalog mode must not download images');if(u.pathname.endsWith('/search'))return new Response(drillRow,{headers:{'Content-Type':'text/html'}});if(u.href===drillURL)return new Response(drillHTML,{headers:{'Content-Type':'text/html'}});return new Response(html(),{headers:{'Content-Type':'text/html'}});};
+let linkResult=await m.fetchTruperProduct('104413','',true);assert.equal(linkResult.product.code,'104413');assert.equal(linkResult.product.specs.length,2);assert.equal(linkResult.imageURL,'https://www.truper.com/media/import/imagenes/A12-TAL-1.jpg');assert.ok(!('imageDataUrl' in linkResult));assert.ok(drillCalls.some(c=>c.method==='POST'));assert.ok(drillCalls.some(c=>c.url===drillURL));
+drillCalls=[];globalThis.fetch=async(input,init={})=>{drillCalls.push(String(input));return new Response(drillHTML,{headers:{'Content-Type':'text/html'}});};
+linkResult=await m.fetchTruperProduct('104413',drillSource,true);assert.equal(linkResult.product.source,drillSource);assert.equal(drillCalls.length,1);
+await assert.rejects(m.fetchTruperProduct('104414',drillSource,true),/no corresponde/);
+console.log('Current extensionless 104413 result, direct ?origen=pub link, original photo href, exact code and metadata-only response verified.');
