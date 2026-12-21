@@ -60,3 +60,23 @@ assert.equal(m.parseTruperProduct(drillHTML,'104413',drillSource).product.warran
 assert.equal(m.truperWarrantySeals('<img src="https://evil.test/admin/images/vinietas/GAR-3.svg"><img src="/admin/images/vinietas/NOR-28.svg">',drillSource).length,0);
 assert.equal(m.truperWarrantySeals('<img src="__DIR__/../../../admin/images/vinietas/GAR-4.svg">',drillSource)[0].label,'5 años');
 console.log('Warranty: verified official 1, 2, 3, and 5-year seals; duplicates, unknown codes, absent information, and untrusted sources handled.');
+
+// Transient failure recovery: retry the entire lookup with fresh session cookies.
+let attempts=0;
+globalThis.fetch=async()=>{attempts++;return attempts<=2?new Response('Temporarily unavailable',{status:503}):new Response(drillHTML,{headers:{'Content-Type':'text/html'}});};
+assert.equal((await m.fetchTruperProduct('104413',drillSource,true)).product.code,'104413');assert.equal(attempts,3);
+attempts=0;
+globalThis.fetch=async(input,init)=>{const u=new URL(input);if(u.pathname.endsWith('/search')){assert.equal(init.headers.Cookie,'public_session=session'+attempts);if(attempts===1)return new Response('Page expired',{status:419});return new Response(drillRow,{headers:{'Content-Type':'text/html'}});}if(u.href===drillURL)return new Response(drillHTML,{headers:{'Content-Type':'text/html'}});attempts++;assert.equal(init.headers.Cookie,undefined);return new Response(html(),{headers:{'Content-Type':'text/html','set-cookie':'public_session=session'+attempts+'; Path=/; Secure'}});};
+assert.equal((await m.fetchTruperProduct('104413','',true)).product.code,'104413');assert.equal(attempts,2);
+attempts=0;
+globalThis.fetch=async()=>{attempts++;if(attempts===1)throw new TypeError('Network error');return new Response(drillHTML,{headers:{'Content-Type':'text/html'}});};
+assert.equal((await m.fetchTruperProduct('104413',drillSource,true)).product.code,'104413');assert.equal(attempts,2);
+for(const [status,headers] of [[403,{}],[429,{'Retry-After':'120'}],[503,{'Retry-After':'120'}],[404,{}]]){
+ attempts=0;globalThis.fetch=async()=>{attempts++;return new Response('Unavailable',{status,headers});};
+ await assert.rejects(m.fetchTruperProduct('104413',drillSource,true),new RegExp('HTTP '+status));assert.equal(attempts,1);
+}
+attempts=0;globalThis.fetch=async()=>{attempts++;return new Response(drillHTML,{headers:{'Content-Type':'text/html'}});};
+await assert.rejects(m.fetchTruperProduct('104414',drillSource,true),/no corresponde/);assert.equal(attempts,1);
+attempts=0;globalThis.fetch=async()=>{attempts++;return new Response('Unavailable',{status:502});};
+await assert.rejects(m.fetchTruperProduct('104413',drillSource,true),/HTTP 502/);assert.equal(attempts,3);
+console.log('Temporary HTTP/network recovery, fresh session on 419, three-attempt cap, Retry-After, explicit denials and exact-code validation passed (mocked network).');
