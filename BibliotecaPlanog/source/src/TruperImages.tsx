@@ -42,7 +42,7 @@ export default function TruperImages({api,available}:Props){
  }
  async function copyInfo(){
   if(!result)return;
-  const p=result.product,text=[p.description,'Código: '+p.code,'Clave: '+p.key,...(p.brand?['Marca: '+p.brand]:[]),...p.specs.map(s=>s.label+': '+s.value),'Ficha: '+p.source].join('\n');
+  const p=result.product,text=[p.description,'Código: '+p.code,'Clave: '+p.key,...(p.brand?['Marca: '+p.brand]:[]),...((p.warranty||p.warrantySeals?.length)?['Garantía: '+(p.warranty||'Consultar sello oficial'),...(p.warrantySeals||[]).filter(s=>!s.label).map(s=>'Sello de garantía: '+s.url)]:['Garantía: no especificada en la ficha']),...p.specs.map(s=>s.label+': '+s.value),'Ficha: '+p.source].join('\n');
   try{await navigator.clipboard.writeText(text);setCopyStatus('Información copiada.');}catch{setCopyStatus('Selecciona el texto de la ficha y cópialo manualmente.');}
  }
  return <section className="panel truper-images" aria-label="Imágenes Truper">
@@ -62,6 +62,7 @@ export default function TruperImages({api,available}:Props){
     </figure>
     <div className="truper-product-info"><div className="truper-spec-heading"><h3>Especificaciones técnicas</h3><button type="button" className="secondary" onClick={()=>void copyInfo()}><Copy size={16}/>Copiar información</button></div>
      <dl className="truper-specs"><dt>Código</dt><dd>{result.product.code}</dd><dt>Clave</dt><dd>{result.product.key}</dd>{result.product.brand&&<><dt>Marca</dt><dd>{result.product.brand}</dd></>}</dl>
+     <section className="truper-warranty" aria-label="Garantía"><div><h3>Garantía</h3><strong>{result.product.warranty||(result.product.warrantySeals?.length?'Consulta el sello oficial':'No especificada en la ficha')}</strong></div>{result.product.warrantySeals?.length>0&&<div className="truper-warranty-seals">{result.product.warrantySeals.map(s=><a href={s.url} key={s.url} target="_blank" rel="noopener noreferrer" title={s.label?'Garantía: '+s.label:'Ver sello oficial de garantía'}><img src={s.url} alt={s.label?'Garantía de '+s.label:'Sello oficial de garantía'} referrerPolicy="no-referrer" loading="lazy"/></a>)}</div>}</section>
      {result.product.specs.length>0?<dl className="truper-specs">{result.product.specs.map((s,i)=><div className="truper-spec-row" key={i}><dt>{s.label}</dt><dd>{s.value}</dd></div>)}</dl>:<p>No se encontraron especificaciones en texto. Consulta la ficha oficial.</p>}
     </div>
    </div>

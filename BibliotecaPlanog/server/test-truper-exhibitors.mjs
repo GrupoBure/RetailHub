@@ -48,3 +48,15 @@ drillCalls=[];globalThis.fetch=async(input,init={})=>{drillCalls.push(String(inp
 linkResult=await m.fetchTruperProduct('104413',drillSource,true);assert.equal(linkResult.product.source,drillSource);assert.equal(drillCalls.length,1);
 await assert.rejects(m.fetchTruperProduct('104414',drillSource,true),/no corresponde/);
 console.log('Current extensionless 104413 result, direct ?origen=pub link, original photo href, exact code and metadata-only response verified.');
+
+// Official viñetas observed on product pages; GAR-4 actually reads 5 years.
+const seal=(code)=>'<img class="ft-img-certificado" src="https://www.truper.com/admin/images/vinietas/'+code+'.svg" alt="'+code+'">';
+for(const [id,expected] of [['GAR-1','1 año'],['GAR-2','2 años'],['GAR-3','3 años'],['GAR-4','5 años']]){
+ const p=m.parseTruperProduct(drillHTML+seal(id)+seal(id),'104413',drillSource).product;
+ assert.equal(p.warranty,expected);assert.deepEqual(p.warrantySeals,[{url:'https://www.truper.com/admin/images/vinietas/'+id+'.svg',label:expected}]);
+}
+const unknown=m.parseTruperProduct(drillHTML+seal('GAR-X'),'104413',drillSource).product;assert.equal(unknown.warranty,'');assert.equal(unknown.warrantySeals[0].label,'');assert.ok(unknown.warrantySeals[0].url.endsWith('GAR-X.svg'));
+assert.equal(m.parseTruperProduct(drillHTML,'104413',drillSource).product.warranty,'');
+assert.equal(m.truperWarrantySeals('<img src="https://evil.test/admin/images/vinietas/GAR-3.svg"><img src="/admin/images/vinietas/NOR-28.svg">',drillSource).length,0);
+assert.equal(m.truperWarrantySeals('<img src="__DIR__/../../../admin/images/vinietas/GAR-4.svg">',drillSource)[0].label,'5 años');
+console.log('Warranty: verified official 1, 2, 3, and 5-year seals; duplicates, unknown codes, absent information, and untrusted sources handled.');
