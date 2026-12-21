@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'mounting-evidence-1';
+const API_BUILD = 'truper-catalog-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -381,6 +381,7 @@ export function zoneFromDrag(a:{x:number;y:number},b:{x:number;y:number}):Exhibi
 
 // Public Truper HTML only. This module is copied into the standalone Edge Function.
 export type TruperProduct={code:string;description:string;key:string;brand:string;dimensions:string;installation:string;source:string;specs:{label:string;value:string}[]};
+export type TruperCatalogResult={product:TruperProduct;imageURL:string;drawingURL:string;warnings:string[]};
 export type TruperResult={product:TruperProduct;imageDataUrl:string;drawingDataUrl:string;warnings:string[]};
 export function truperText(s:string){const entities:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ',uuml:'ü',Aacute:'Á',Eacute:'É',Iacute:'Í',Oacute:'Ó',Uacute:'Ú',Ntilde:'Ñ',Uuml:'Ü',deg:'°',times:'×',Oslash:'Ø',oslash:'ø'};return s.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<!--[\s\S]*?-->/gi,' ').replace(/<[^>]*>/g,' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,n)=>{if(n[0]==='#'){const code=n[1].toLowerCase()==='x'?parseInt(n.slice(2),16):Number(n.slice(1));return code>0&&code<=0x10ffff?String.fromCodePoint(code):all;}return entities[n]??all;}).replace(/\s+/g,' ').trim();}
 export function truperURL(value:string,kind:'page'|'image'='page'){let u:URL;try{u=new URL(value);}catch{throw Error('Usa una ficha HTML oficial de Truper.');}if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||!(kind==='image'?/^\/media\/import\/imagenes\/[A-Za-z0-9_%+().-]+\.(?:jpg|png|webp)$/i.test(u.pathname):u.pathname.startsWith('/ficha_tecnica/')))throw Error('Solo se permiten fichas e imágenes oficiales de Truper.');if(kind==='image'&&(/%2f|%5c|%2e/i.test(u.pathname)||u.search))throw Error('Imagen oficial no válida.');u.hash='';return u.href;}
@@ -397,13 +398,13 @@ export function parseTruperProduct(html:string,code:string,source:string){
  const specs:{label:string;value:string}[]=[];for(const row of specSection.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)){const cells=[...row[1].matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c=>truperText(c[1]));if(cells.length===2&&cells.every(Boolean)&&!specs.some(s=>s.label===cells[0]&&s.value===cells[1])&&specs.length<38)specs.push({label:cells[0].slice(0,150),value:cells[1].slice(0,1000)});}
  const dimensions=specs.filter(s=>/dimensi[oó]n|di[aá]metro|altura|\balto\b|ancho|largo|fondo|medida|longitud|profundidad|espesor/i.test(s.label)&&!/empaque|caja|m[aá]ster|inner|pallet|corte|empotramiento/i.test(s.label)).map(s=>s.label+': '+s.value).join('\n').slice(0,2000);
  const installation=specs.filter(s=>/corte|empotramiento|instalaci[oó]n|montaje/i.test(s.label)).map(s=>s.label+': '+s.value).join('\n').slice(0,2000);
- const brandName=safe.match(/BibliotecaMarcas\/svg\/([a-z0-9-]+)\.svg/i)?.[1];const brand=brandName?brandName.replace(/-/g,' ').toUpperCase().slice(0,100):'';
- const names=[...safe.matchAll(/<img\b[^>]*\bsrc=["'][^"']*media\/import\/imagenes\/([^"'/?]+)\.(jpg|png|webp)["']/gi)].map(m=>({name:m[1],ext:m[2]}));
+ const brandName=safe.match(/BibliotecaMarcas\/svg\/([a-z0-9_-]+)\.svg/i)?.[1];const brand=brandName?brandName.replace(/[-_]+/g,' ').toUpperCase().slice(0,100):'';
+ const names=[...safe.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href|data-src|data-zoom-image)=["'][^"']*media\/import\/imagenes\/([^"'/?]+)\.(jpg|png|webp)["']/gi)].map(m=>({name:m[1],ext:m[2]}));
  const main=names.find(n=>n.name.toUpperCase()===key.toUpperCase()),drawing=['D','FC'].map(kind=>names.find(n=>n.name.toUpperCase().startsWith(key.toUpperCase()+'+'+kind)&&new RegExp('\\+'+kind+'\\d+$','i').test(n.name))).find(Boolean);
  const image=(n:typeof main)=>n?truperURL('https://www.truper.com/media/import/imagenes/'+n.name+'.'+n.ext,'image'):'';
  return {product:{code,description,key,brand,dimensions,installation,source:truperURL(source),specs},imageURL:image(main),drawingURL:image(drawing)};
 }
-export function truperProductPage(value:string){try{const u=new URL(truperURL(value));return /^\/ficha_tecnica\/[A-Za-z0-9_%()-]+(?:\.html)?$/i.test(u.pathname)&&u.pathname!=='/ficha_tecnica/search'&&(/\.html$/i.test(u.pathname)||!!(u.searchParams.get('code')||u.searchParams.get('codigo')));}catch{return false;}}
+export function truperProductPage(value:string){try{const u=new URL(truperURL(value));return /^\/ficha_tecnica\/[A-Za-z0-9_%()-]+(?:\.html)?$/i.test(u.pathname)&&!/^\/ficha_tecnica\/search(?:\.html)?$/i.test(u.pathname);}catch{return false;}}
 export function truperSearchLinks(html:string,code:string,base:string){
  const links:{url:string;score:number}[]=[];
  function add(raw:string,label:string,index:number,priority=0){try{const href=truperText(raw).replace(/^__DIR__\/(?:\.\.\/)+/,'https://www.truper.com/'),u=new URL(href,base);if(!truperProductPage(u.href))return;const explicit=u.searchParams.get('code')||u.searchParams.get('codigo');if(explicit&&explicit!==code)return;const nearby=html.slice(Math.max(0,index-250),index+label.length+750),score=explicit===code?100+priority:new RegExp('\\b'+code+'\\b').test(truperText(label))?80+priority:new RegExp('\\b'+code+'\\b').test(nearby)?60+priority:0;if(!links.some(l=>l.url===u.href))links.push({url:u.href,score});}catch{}}
@@ -412,16 +413,18 @@ export function truperSearchLinks(html:string,code:string,base:string){
  for(const m of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi))add(m[1],m[2],m.index||0);
  return links.sort((a,b)=>b.score-a.score).slice(0,3).map(l=>l.url);
 }
-export async function fetchTruperProduct(code:string,source=''):Promise<TruperResult>{
+export function fetchTruperProduct(code:string,source?:string,linksOnly?:false):Promise<TruperResult>;
+export function fetchTruperProduct(code:string,source:string,linksOnly:true):Promise<TruperCatalogResult>;
+export async function fetchTruperProduct(code:string,source='',linksOnly=false):Promise<TruperResult|TruperCatalogResult>{
  if(!/^\d{4,8}$/.test(code))throw Error('Escribe un código numérico de Truper.');
- if(source){const u=new URL(source);if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port)throw Error('Solo se permiten fichas oficiales de Truper.');}
+ if(source&&!truperProductPage(source))throw Error('Solo se permiten fichas HTML oficiales de Truper.');
  const signal=AbortSignal.timeout(25000);let cookies='';
  async function request(url:string,init:RequestInit={},kind:'page'|'image'='page'){let target=truperURL(url,kind);for(let i=0;i<4;i++){const r=await fetch(target,{...init,redirect:'manual',signal,headers:{Accept:kind==='image'?'image/jpeg,image/png,image/webp':'text/html',...(cookies?{Cookie:cookies}:{}),...init.headers}});const set=r.headers.getSetCookie?.()||[];if(set.length)cookies=set.map(c=>c.split(';')[0]).join('; ');if(r.status>=300&&r.status<400){const location=r.headers.get('location');await r.body?.cancel();if(!location)throw Error('Truper devolvió una redirección incompleta.');target=truperURL(new URL(location,target).href,kind);if(r.status===301||r.status===302||r.status===303)init={};continue;}if(!r.ok){await r.body?.cancel();throw Error('Truper no permitió consultar la ficha en este momento. Intenta después o captura los datos manualmente.');}return {r,url:target};}throw Error('No se pudo abrir la ficha oficial.');}
  async function bytes(r:Response,max:number){if(Number(r.headers.get('content-length'))>max){await r.body?.cancel();throw Error('La respuesta de Truper es demasiado grande.');}const reader=r.body?.getReader();if(!reader)throw Error('Truper devolvió una respuesta vacía.');const parts:Uint8Array[]=[];let size=0;while(true){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>max){await reader.cancel();throw Error('La respuesta de Truper es demasiado grande.');}parts.push(value);}const out=new Uint8Array(size);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
  async function page(url:string,init?:RequestInit){const {r,url:final}=await request(url,init);if(!/text\/html/i.test(r.headers.get('content-type')||'')){await r.body?.cancel();throw Error('Pega el enlace de la ficha HTML de Truper; el PDF no se importa automáticamente.');}return {html:new TextDecoder().decode(await bytes(r,2000000)),url:final};}
- const entry=source&&truperProductPage(source)?truperURL(source):'https://www.truper.com/ficha_tecnica/Luminario-cuadrado-satin-spot-fijo-lampara-no-incluida.html?code=45568';
+ const entry=source?truperURL(source):'https://www.truper.com/ficha_tecnica/Taladro-3-8-12-V-brushless-bateria-2Ah-TRUPER-PRO?origen=pub';
  let doc=await page(entry),parsed:ReturnType<typeof parseTruperProduct>|null=null;
- const direct=!!source&&truperProductPage(source);
+ const direct=!!source;
  if(direct){const linked=new URL(entry).searchParams.get('code')||new URL(entry).searchParams.get('codigo');if(linked&&linked!==code)throw Error('La liga indica el código '+linked+', pero el artículo tiene '+code+'. Corrige uno de los dos.');parsed=parseTruperProduct(doc.html,code,doc.url);}
  else try{parsed=parseTruperProduct(doc.html,code,doc.url);}catch{}
  if(!parsed){const token=doc.html.match(/<input\b(?=[^>]*\bname=["']_token["'])(?=[^>]*\bvalue=["']([^"']+)["'])[^>]*>/i)?.[1];if(!token)throw Error('No se pudo iniciar la búsqueda oficial. Pega el enlace HTML del código e intenta de nuevo.');const form=new URLSearchParams({buscador:code,_token:token});doc=await page('https://www.truper.com/ficha_tecnica/search',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Referer:doc.url},body:form.toString()});try{parsed=parseTruperProduct(doc.html,code,doc.url);}catch{}
@@ -429,6 +432,9 @@ export async function fetchTruperProduct(code:string,source=''):Promise<TruperRe
 
  }
  const warnings:string[]=[];
+ // The catalog image module uses the same exact-code resolver, but sends only
+ // metadata + official image URLs, never image bytes through Supabase.
+ if(linksOnly){if(!parsed.imageURL)warnings.push('La ficha no contiene una fotografía principal identificable.');return {...parsed,warnings};}
  async function image(url:string){if(!url)return '';try{const {r}=await request(url,{},'image'),b=await bytes(r,4000000);const mime=b[0]===255&&b[1]===216&&b[2]===255?'image/jpeg':[137,80,78,71,13,10,26,10].every((v,i)=>b[i]===v)?'image/png':new TextDecoder().decode(b.slice(0,4))==='RIFF'&&new TextDecoder().decode(b.slice(8,12))==='WEBP'?'image/webp':'';if(!mime)throw Error('No es una imagen compatible.');let binary='';for(let i=0;i<b.length;i+=32768)binary+=String.fromCharCode(...b.subarray(i,i+32768));return 'data:'+mime+';base64,'+btoa(binary);}catch{warnings.push('No se pudo descargar una imagen oficial. Puedes incorporarla manualmente.');return '';}}
  const imageDataUrl=await image(parsed.imageURL),drawingDataUrl=await image(parsed.drawingURL);
  if(!parsed.product.dimensions)warnings.push(drawingDataUrl?'Las medidas están en la imagen oficial adjunta; la tabla no las incluye en texto. Captura sus valores si los necesitas como datos editables.':'No se pudieron extraer medidas de la tabla. Revisa las imágenes y la ficha oficial antes de marcarlas como pendientes.');if(!parsed.product.installation)warnings.push('La ficha no publica una medida de corte identificable. No usar la medida exterior como perforación.');if(!imageDataUrl)warnings.push('Fotografía de producto pendiente.');if(!drawingDataUrl)warnings.push('Sin imagen de dimensiones disponible; se mostrará la ficha visual con los datos publicados.');
@@ -1296,7 +1302,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1357,6 +1363,12 @@ async function handleRequest(r:Request){
  if(p[0]==='accessories')return await accessoryRoutes(r,p,user);
  if(p[0]==='mounting')return await mountingRoutes(r,p,user);
  if(p[0]==='exhibitors')return await exhibitRoutes(r,p,user);
+ if(route==='truper-images/lookup'&&method==='POST'){
+  if(user.app_metadata.role!=='admin'&&!portalViewer(user))throw new PortalError(403,'No tienes acceso al módulo de imágenes.');
+  const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');
+  try{return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||'',true));}catch(e){throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);}
+ }
+
  if(route==='me'&&method==='GET')return json({user:safeUser(user)});
  if(route==='activity/heartbeat'&&method==='POST')return json({recorded:await activityRecord(bearer(r),user,(r.body?await bodyJSON(r):{}).active===true?'pulse':'idle')});
  if(route==='activity'&&method==='GET'){
