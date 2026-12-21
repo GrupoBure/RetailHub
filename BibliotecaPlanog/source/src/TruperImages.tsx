@@ -1,75 +1,71 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Download,Search} from 'lucide-react';
-import type {TruperResult} from './truper-product';
-import {truperCutout} from './truper-cutout';
+import {Download,Search,ExternalLink,Copy,ImageOff} from 'lucide-react';
+import type {TruperCatalogResult} from './truper-product';
 import './truper-images.css';
 
-type Props={
- api:(path:string,init?:RequestInit)=>Promise<TruperResult>;
- storeId?:string;
- available:boolean;
-};
-type Result={
- product:TruperResult['product'];
- original:string;
- cutout?:{url:string;width:number;height:number};
-};
+type Props={api:(path:string,init?:RequestInit)=>Promise<TruperCatalogResult>;available:boolean};
 
-export default function TruperImages({api,storeId,available}:Props){
+export default function TruperImages({api,available}:Props){
  const [code,setCode]=useState(''),[source,setSource]=useState('');
- const [error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [result,setResult]=useState<Result|null>(null);
- const request=useRef<AbortController|null>(null);
- const url=useRef('');
- useEffect(()=>()=>{request.current?.abort();if(url.current)URL.revokeObjectURL(url.current);},[]);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[downloadBusy,setDownloadBusy]=useState(false),[photoError,setPhotoError]=useState(false),[copyStatus,setCopyStatus]=useState('');
+ const [result,setResult]=useState<TruperCatalogResult|null>(null);
+ const request=useRef<AbortController|null>(null),downloadRequest=useRef<AbortController|null>(null);
+ useEffect(()=>()=>{request.current?.abort();downloadRequest.current?.abort();},[]);
 
  async function search(event:FormEvent){
-  event.preventDefault();
-  if(!storeId||!available||request.current)return;
+  event.preventDefault();if(!available||request.current)return;
   const productCode=code.trim();
   if(!/^\d{4,8}$/.test(productCode)){setError('Escribe un código Truper de 4 a 8 dígitos.');return;}
-  const controller=new AbortController();
-  request.current=controller;
-  setBusy(true);setError('');setResult(null);
-  if(url.current){URL.revokeObjectURL(url.current);url.current='';}
+  const controller=new AbortController();request.current=controller;
+  downloadRequest.current?.abort();downloadRequest.current=null;setDownloadBusy(false);
+  setBusy(true);setError('');setCopyStatus('');setPhotoError(false);setResult(null);
   try{
-   const response=await api('exhibitors/truper?store='+encodeURIComponent(storeId),{
-    method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim()})
-   });
+   const response=await api('truper-images/lookup',{method:'POST',signal:controller.signal,body:JSON.stringify({code:productCode,source:source.trim()})});
    if(controller.signal.aborted)return;
    if(response.product.code!==productCode)throw Error('La ficha recibida corresponde a otro código.');
-   if(!/^data:image\/(jpeg|png|webp);base64,/.test(response.imageDataUrl))throw Error('La ficha no trae una foto de producto disponible.');
-   const original={product:response.product,original:response.imageDataUrl};
-   setResult(original);
-   const {png,width,height}=await truperCutout(original.original);
-   if(controller.signal.aborted)return;
-   url.current=URL.createObjectURL(png);
-   setResult({...original,cutout:{url:url.current,width,height}});
-  }catch(e){
-   if(!controller.signal.aborted)setError((e as Error).message);
-  }finally{
-   request.current=null;
-   if(!controller.signal.aborted)setBusy(false);
-  }
+   setResult(response);
+  }catch(e){if(!controller.signal.aborted)setError((e as Error).message);}
+  finally{if(request.current===controller)request.current=null;if(!controller.signal.aborted)setBusy(false);}
  }
-
+ async function download(){
+  if(!result?.imageURL||downloadRequest.current)return;
+  const controller=new AbortController();downloadRequest.current=controller;setDownloadBusy(true);setCopyStatus('');
+  try{
+   const response=await fetch(result.imageURL,{signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+   if(!response.ok)throw Error('No se pudo descargar.');
+   const blob=await response.blob();if(!/^image\/(jpeg|png|webp)$/i.test(blob.type))throw Error('El archivo no es una imagen.');
+   if(controller.signal.aborted)return;
+   const url=URL.createObjectURL(blob),a=document.createElement('a');
+   a.href=url;a.download=result.product.code+'-'+result.product.key.replace(/[^a-zA-Z0-9_-]/g,'_')+'.'+(blob.type==='image/jpeg'?'jpg':blob.type.split('/')[1]);document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),15000);
+  }catch{if(!controller.signal.aborted)setCopyStatus('El servidor de Truper no permite la descarga directa desde esta página. Usa «Abrir original» y guarda la imagen desde tu navegador.');}
+  finally{if(downloadRequest.current===controller){downloadRequest.current=null;setDownloadBusy(false);}}
+ }
+ async function copyInfo(){
+  if(!result)return;
+  const p=result.product,text=[p.description,'Código: '+p.code,'Clave: '+p.key,...(p.brand?['Marca: '+p.brand]:[]),...p.specs.map(s=>s.label+': '+s.value),'Ficha: '+p.source].join('\n');
+  try{await navigator.clipboard.writeText(text);setCopyStatus('Información copiada.');}catch{setCopyStatus('Selecciona el texto de la ficha y cópialo manualmente.');}
+ }
  return <section className="panel truper-images" aria-label="Imágenes Truper">
   <form onSubmit={search} className="truper-images-form">
-   <label>Código Truper<input value={code} onChange={e=>setCode(e.target.value)} inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} placeholder="Ej. 45568" required disabled={busy}/></label>
+   <label>Código Truper<input value={code} onChange={e=>{setCode(e.target.value);setSource('');}} inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} placeholder="Ej. 104413" required disabled={busy}/></label>
    <label>Liga de ficha oficial (opcional)<input type="url" value={source} onChange={e=>setSource(e.target.value)} maxLength={1500} placeholder="https://www.truper.com/ficha_tecnica/…" disabled={busy}/></label>
-   <button className="primary" disabled={busy||!available||!storeId}><Search size={17}/>Quitar fondo</button>
+   <button className="primary" disabled={busy||!available}><Search size={17}/>{busy?'Buscando…':'Buscar producto'}</button>
   </form>
-  {!available&&<p>La consulta de Truper no está disponible.</p>}
-  {available&&!storeId&&<p>Se necesita una tienda activa para consultar el catálogo.</p>}
-  {busy&&<p role="status">{result?'Quitando el fondo…':'Buscando la foto oficial…'}</p>}
+  {!available&&<p>La consulta de Truper aún no está disponible. Actualiza la página.</p>}
+  {busy&&<p role="status">Consultando la ficha oficial de Truper…</p>}
   {error&&<p className="error-banner" role="alert">{error}</p>}
   {result&&<>
-   <h2>{result.product.description}</h2>
+   <div className="truper-product-heading"><div><h2>{result.product.description}</h2><p>{result.product.code} · {result.product.key}{result.product.brand?' · '+result.product.brand:''}</p></div><a className="secondary" href={result.product.source} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>Ficha oficial</a></div>
    <div className="truper-images-results">
-    <figure><figcaption>Foto original</figcaption><div className="truper-image-preview"><img src={result.original} alt={result.product.description}/></div></figure>
-    {result.cutout&&<figure><figcaption>PNG transparente · {result.cutout.width} × {result.cutout.height} px</figcaption><div className="truper-image-preview truper-image-transparent"><img src={result.cutout.url} alt={result.product.description+' sin fondo'}/></div></figure>}
+    <figure><figcaption>Fotografía original</figcaption><div className="truper-image-preview">{result.imageURL&&!photoError?<img src={result.imageURL} alt={result.product.description} referrerPolicy="no-referrer" onError={()=>setPhotoError(true)}/>:<div className="truper-no-image"><ImageOff size={28}/><p>{photoError?'No se pudo mostrar la fotografía.':'La ficha no contiene una foto identificable.'}</p></div>}</div>
+     {result.imageURL&&<div className="truper-product-actions"><button type="button" className="primary" onClick={()=>void download()} disabled={downloadBusy}><Download size={17}/>{downloadBusy?'Descargando…':'Descargar original'}</button><a className="secondary" href={result.imageURL} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/>Abrir original</a></div>}
+    </figure>
+    <div className="truper-product-info"><div className="truper-spec-heading"><h3>Especificaciones técnicas</h3><button type="button" className="secondary" onClick={()=>void copyInfo()}><Copy size={16}/>Copiar información</button></div>
+     <dl className="truper-specs"><dt>Código</dt><dd>{result.product.code}</dd><dt>Clave</dt><dd>{result.product.key}</dd>{result.product.brand&&<><dt>Marca</dt><dd>{result.product.brand}</dd></>}</dl>
+     {result.product.specs.length>0?<dl className="truper-specs">{result.product.specs.map((s,i)=><div className="truper-spec-row" key={i}><dt>{s.label}</dt><dd>{s.value}</dd></div>)}</dl>:<p>No se encontraron especificaciones en texto. Consulta la ficha oficial.</p>}
+    </div>
    </div>
-   {result.cutout&&<a className="primary" href={result.cutout.url} download={result.product.code+'-sin-fondo.png'}><Download size={17}/>Descargar PNG</a>}
+   {copyStatus&&<p role="status" className="soft-note">{copyStatus}</p>}
   </>}
  </section>;
 }
