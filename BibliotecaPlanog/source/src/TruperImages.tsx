@@ -10,7 +10,7 @@ export default function TruperImages({api,available}:Props){
  const [code,setCode]=useState(''),[source,setSource]=useState('');
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[downloadBusy,setDownloadBusy]=useState(false),[photoError,setPhotoError]=useState(false),[copyStatus,setCopyStatus]=useState('');
  const [result,setResult]=useState<TruperCatalogResult|null>(null);
- const [dimensions,setDimensions]=useState<DimensionReading[]>([]),[dimensionBusy,setDimensionBusy]=useState(false),[dimensionMessage,setDimensionMessage]=useState(''),[allowRelay,setAllowRelay]=useState(false);
+ const [dimensions,setDimensions]=useState<DimensionReading[]>([]),[dimensionBusy,setDimensionBusy]=useState(false),[dimensionMessage,setDimensionMessage]=useState(''),[allowRelay,setAllowRelay]=useState(true);
  const dimensionRequest=useRef<AbortController|null>(null);
  const request=useRef<AbortController|null>(null),downloadRequest=useRef<AbortController|null>(null);
  useEffect(()=>()=>{request.current?.abort();downloadRequest.current?.abort();dimensionRequest.current?.abort();},[]);
