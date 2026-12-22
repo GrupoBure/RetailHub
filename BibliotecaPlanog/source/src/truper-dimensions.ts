@@ -3,7 +3,18 @@
 export type DimensionReading={label:string;value:string;source:string};
 const normalize=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
 export function readDimensionText(text:string,source:string):DimensionReading[]{
- const flat=text.replace(/\r/g,'').replace(/\n+/g,' ').replace(/\s+/g,' ').trim();
+ // OCR sometimes treats a leader line crossing a word as a line break:
+ // e.g. "L\n\nargo" in the official 47942 drawing. Rejoin only fragments
+ // that form a complete known dimension word; never guess missing letters.
+ const words=['altura','alto','ancho','anchura','largo','longitud','profundidad','fondo','espesor','grosor','diámetro','diametro','dimensiones','dimensión','dimension','medidas','medida','módulo','modulo'];
+ let repaired=text;
+ for(const word of words){
+  for(let split=1;split<word.length;split++){
+   const joined=new RegExp('(?<![\\p{L}\\d])('+word.slice(0,split)+')[ \\t]*\\r?\\n[\\s]*('+word.slice(split)+')(?![\\p{L}\\d])','giu');
+   repaired=repaired.replace(joined,'$1$2');
+  }
+ }
+ const flat=repaired.replace(/\r/g,'').replace(/\n+/g,' ').replace(/\s+/g,' ').trim();
  const labels='(?:di[aá]metro(?: exterior| interior)?|altura|alto|ancho|anchura|largo|longitud|profundidad|fondo|espesor|grosor|dimensiones?|medidas?|corte de instalaci[oó]n|corte de empotramiento)';
  const qualifier='(?:\\s+(?:de(?:l| la)?\\s+(?:m[oó]dulo|placa|producto|cuerpo|mango|base|cabeza|tubo|cable)|total|exterior|interior|[uú]til))?';
  const number='\\d{1,5}(?:[.,]\\d{1,3})?(?:\\s*\\/\\s*\\d{1,3})?';
