@@ -94,3 +94,11 @@ assert.deepEqual(dim.readDimensionText(actualOCR,lisboa.drawingURLs[1]).map(x=>[
 assert.deepEqual(dim.readDimensionText('Tensión 127 V Corriente 10 A Empaque: Alto 30 cm','test'),[]);
 assert.equal(dim.readDimensionText('Diámetro exterior: 12,5 mm','test')[0].value,'12,5 mm');
 console.log('Lisboa: all three official FC links, PDF link, four explicitly labelled OCR dimensions, and package exclusion passed.');
+
+// Actual OCR output from the official 47942 FC2: leader lines split Largo.
+const switchOCR='Alto\n\nde módulo\n\n68 mm\n\nTo\n\nL\n\nargo\n\nde módulo\n\n50 mm\n';
+assert.deepEqual(dim.readDimensionText(switchOCR,'47942-FC2').map(x=>[x.label,x.value]),[['Alto de módulo','68 mm'],['Largo de módulo','50 mm']]);
+assert.deepEqual(dim.readDimensionText('An\ncho: 12 cm\nProfun\ndidad: 5 cm','test').map(x=>[x.label,x.value]),[['Ancho','12 cm'],['Profundidad','5 cm']]);
+assert.deepEqual(dim.readDimensionText('argo de módulo 50 mm','test'),[]);
+assert.deepEqual(dim.readDimensionText('Empaque: L\nargo 50 mm','test'),[]);
+console.log('47942 OCR split word, generalized line-break recovery and no invented missing letters passed.');
