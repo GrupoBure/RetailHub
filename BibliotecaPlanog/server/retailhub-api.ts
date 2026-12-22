@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'truper-retry-1';
+const API_BUILD = 'truper-dimensions-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -382,7 +382,7 @@ export function zoneFromDrag(a:{x:number;y:number},b:{x:number;y:number}):Exhibi
 // Public Truper HTML only. This module is copied into the standalone Edge Function.
 export type TruperWarrantySeal={url:string;label:string};
 export type TruperProduct={code:string;description:string;key:string;brand:string;dimensions:string;installation:string;source:string;warranty:string;warrantySeals:TruperWarrantySeal[];specs:{label:string;value:string}[]};
-export type TruperCatalogResult={product:TruperProduct;imageURL:string;drawingURL:string;warnings:string[]};
+export type TruperCatalogResult={product:TruperProduct;imageURL:string;drawingURL:string;drawingURLs?:string[];pdfURL?:string;warnings:string[]};
 export type TruperResult={product:TruperProduct;imageDataUrl:string;drawingDataUrl:string;warnings:string[]};
 export function truperText(s:string){const entities:Record<string,string>={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' ',aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ',uuml:'ü',Aacute:'Á',Eacute:'É',Iacute:'Í',Oacute:'Ó',Uacute:'Ú',Ntilde:'Ñ',Uuml:'Ü',deg:'°',times:'×',Oslash:'Ø',oslash:'ø'};return s.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>|<style\b[^>]*>[\s\S]*?<\/style\s*>|<!--[\s\S]*?-->/gi,' ').replace(/<[^>]*>/g,' ').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi,(all,n)=>{if(n[0]==='#'){const code=n[1].toLowerCase()==='x'?parseInt(n.slice(2),16):Number(n.slice(1));return code>0&&code<=0x10ffff?String.fromCodePoint(code):all;}return entities[n]??all;}).replace(/\s+/g,' ').trim();}
 export function truperURL(value:string,kind:'page'|'image'='page'){let u:URL;try{u=new URL(value);}catch{throw Error('Usa una ficha HTML oficial de Truper.');}if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||!(kind==='image'?/^\/media\/import\/imagenes\/[A-Za-z0-9_%+().-]+\.(?:jpg|png|webp)$/i.test(u.pathname):u.pathname.startsWith('/ficha_tecnica/')))throw Error('Solo se permiten fichas e imágenes oficiales de Truper.');if(kind==='image'&&(/%2f|%5c|%2e/i.test(u.pathname)||u.search))throw Error('Imagen oficial no válida.');u.hash='';return u.href;}
@@ -419,7 +419,12 @@ export function parseTruperProduct(html:string,code:string,source:string){
  const names=[...safe.matchAll(/<(?:img|a)\b[^>]*\b(?:src|href|data-src|data-zoom-image)=["'][^"']*media\/import\/imagenes\/([^"'/?]+)\.(jpg|png|webp)["']/gi)].map(m=>({name:m[1],ext:m[2]}));
  const main=names.find(n=>n.name.toUpperCase()===key.toUpperCase()),drawing=['D','FC'].map(kind=>names.find(n=>n.name.toUpperCase().startsWith(key.toUpperCase()+'+'+kind)&&new RegExp('\\+'+kind+'\\d+$','i').test(n.name))).find(Boolean);
  const image=(n:typeof main)=>n?truperURL('https://www.truper.com/media/import/imagenes/'+n.name+'.'+n.ext,'image'):'';
- return {product:{code,description,key,brand,dimensions,installation,source:truperURL(source),specs,warranty,warrantySeals},imageURL:image(main),drawingURL:image(drawing)};
+ const drawingURLs=[...new Set(names.filter(n=>n.name.toUpperCase().startsWith(key.toUpperCase()+'+')&&/\+(?:D|FC)\d+$/i.test(n.name)).map(image))].slice(0,6);
+ let pdfURL='';
+ for(const link of safe.matchAll(/<a\b[^>]*\bhref=["']([^"']+)["']/gi)){
+  try{const u=new URL(truperText(link[1]),source);if(u.protocol==='https:'&&['www.truper.com','truper.com'].includes(u.hostname)&&!u.username&&!u.password&&!u.port&&u.pathname==='/ficha_tecnica_pdf/views/ficha-print.php'&&/^\d{1,12}$/.test(u.searchParams.get('id')||'')&&[...u.searchParams.keys()].length===1){pdfURL=u.href;break;}}catch{}
+ }
+ return {product:{code,description,key,brand,dimensions,installation,source:truperURL(source),specs,warranty,warrantySeals},imageURL:image(main),drawingURL:image(drawing),drawingURLs,pdfURL};
 }
 export function truperProductPage(value:string){try{const u=new URL(truperURL(value));return /^\/ficha_tecnica\/[A-Za-z0-9_%()-]+(?:\.html)?$/i.test(u.pathname)&&!/^\/ficha_tecnica\/search(?:\.html)?$/i.test(u.pathname);}catch{return false;}}
 export function truperSearchLinks(html:string,code:string,base:string){
@@ -1417,6 +1422,22 @@ async function handleRequest(r:Request){
  if(p[0]==='accessories')return await accessoryRoutes(r,p,user);
  if(p[0]==='mounting')return await mountingRoutes(r,p,user);
  if(p[0]==='exhibitors')return await exhibitRoutes(r,p,user);
+ if(route==='truper-images/dimension-media'&&method==='POST'){
+  if(user.app_metadata.role!=='admin'&&!portalViewer(user))throw new PortalError(403,'No tienes acceso al módulo de imágenes.');
+  const b=await bodyJSON(r);let u:URL;
+  try{u=new URL(String(b.url||''));}catch{throw new PortalError(400,'Archivo no válido.');}
+  const pdf=u.pathname==='/ficha_tecnica_pdf/views/ficha-print.php'&&/^\d{1,12}$/.test(u.searchParams.get('id')||'')&&[...u.searchParams.keys()].length===1;
+  if(u.protocol!=='https:'||!['www.truper.com','truper.com'].includes(u.hostname)||u.username||u.password||u.port||u.hash)throw new PortalError(400,'Solo se permiten archivos oficiales.');
+  if(!pdf){try{truperURL(u.href,'image');}catch{throw new PortalError(400,'Imagen no válida.');}if(!/\+(?:D|FC)\d+\.(?:jpg|png|webp)$/i.test(u.pathname))throw new PortalError(400,'Solo se permiten imágenes de cotas.');}
+  const limit=Math.min(pdf?2000000:800000,Number(b.maxBytes));if(!Number.isSafeInteger(limit)||limit<1)throw new PortalError(400,'Límite de archivo no válido.');
+  const upstream=await fetch(u.href,{redirect:'manual',signal:AbortSignal.timeout(12000),headers:{Accept:pdf?'application/pdf':'image/jpeg,image/png,image/webp'}});
+  if(!upstream.ok){await upstream.body?.cancel();throw new PortalError(422,'Truper no permitió leer el archivo de cotas (HTTP '+upstream.status+').');}
+  const mime=(upstream.headers.get('content-type')||'').split(';')[0].toLowerCase();
+  if(pdf?mime!=='application/pdf':!/^image\/(jpeg|png|webp)$/.test(mime)){await upstream.body?.cancel();throw new PortalError(415,'El archivo de cotas no es compatible.');}
+  const bytes=await bounded(upstream,limit);
+  if(pdf){if(new TextDecoder().decode(bytes.slice(0,5))!=='%PDF-')throw new PortalError(415,'PDF no válido.');}else try{checkExhibitImage(mime,bytes);}catch{throw new PortalError(415,'Imagen no válida.');}
+  return new Response(bytes,{headers:{...cors,'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}});
+ }
  if(route==='truper-images/lookup'&&method==='POST'){
   if(user.app_metadata.role!=='admin'&&!portalViewer(user))throw new PortalError(403,'No tienes acceso al módulo de imágenes.');
   const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');

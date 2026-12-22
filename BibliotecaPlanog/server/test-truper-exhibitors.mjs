@@ -80,3 +80,17 @@ await assert.rejects(m.fetchTruperProduct('104414',drillSource,true),/no corresp
 attempts=0;globalThis.fetch=async()=>{attempts++;return new Response('Unavailable',{status:502});};
 await assert.rejects(m.fetchTruperProduct('104413',drillSource,true),/HTTP 502/);assert.equal(attempts,3);
 console.log('Temporary HTTP/network recovery, fresh session on 419, three-attempt cap, Retry-After, explicit denials and exact-code validation passed (mocked network).');
+
+// Official Lisboa example: FC1 is material info, FC2 has exterior/module cotas,
+// FC3 is a wiring diagram; packaging must not be considered a drawing.
+const lisboaSource='https://www.truper.com/ficha_tecnica/Placa-armada-blanca-con-2-interruptores-1-modulo-Lisboa-257306?origen=pub';
+const lisboaHTML=html('47954').replaceAll('TEST-1','PA-APDO1-LB').replace('PA-APDO1-LB+D2.jpg','PA-APDO1-LB+FC1.jpg')+'<img src="/media/import/imagenes/PA-APDO1-LB+FC2.jpg"><img src="/media/import/imagenes/PA-APDO1-LB+FC3.jpg"><img src="/media/import/imagenes/PA-APDO1-LB+E1.jpg"><a href="https://www.truper.com/ficha_tecnica_pdf/views/ficha-print.php?id=257306">PDF</a>';
+const lisboa=m.parseTruperProduct(lisboaHTML,'47954',lisboaSource);
+assert.equal(lisboa.drawingURLs.length,3);assert.ok(lisboa.drawingURLs[1].endsWith('+FC2.jpg'));assert.equal(lisboa.pdfURL,'https://www.truper.com/ficha_tecnica_pdf/views/ficha-print.php?id=257306');
+const dimSource=readFileSync(new URL('../source/src/truper-dimensions.ts',import.meta.url),'utf8');
+const dim=await import('data:text/javascript;base64,'+Buffer.from(ts.transpileModule(dimSource,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText).toString('base64'));
+const actualOCR='Largo de módulo\n\n50 mm\n\nmmm\n\nAlto\n\nde módulo\n\n23 mm\n\n1\n\nAlto\n\n120 mm\n\nT——]]][\n\nA.\n\nLargo\n\n75 mm';
+assert.deepEqual(dim.readDimensionText(actualOCR,lisboa.drawingURLs[1]).map(x=>[x.label,x.value]),[['Largo de módulo','50 mm'],['Alto de módulo','23 mm'],['Alto','120 mm'],['Largo','75 mm']]);
+assert.deepEqual(dim.readDimensionText('Tensión 127 V Corriente 10 A Empaque: Alto 30 cm','test'),[]);
+assert.equal(dim.readDimensionText('Diámetro exterior: 12,5 mm','test')[0].value,'12,5 mm');
+console.log('Lisboa: all three official FC links, PDF link, four explicitly labelled OCR dimensions, and package exclusion passed.');
