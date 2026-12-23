@@ -4,7 +4,7 @@ const code=ts.transpileModule(source+`\nexport const routesForTest=graphicsRoute
 const env={exports:{},require:(name)=>{assert.equal(name,'node:buffer');return require(name);},Deno:{env:{get:k=>k==='RH_DROPBOX_ROOT'?'/Retail Hub/Portal':undefined},serve:()=>{}},Request,Response,Headers,URL,URLSearchParams,TextEncoder,TextDecoder,AbortSignal,crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout};vm.createContext(env);vm.runInContext(code,env);const a=env.exports;
 const reader={id:'read',app_metadata:{rh_portal:true,role:'reader',graphics_access:true}},manager={id:'manager',app_metadata:{rh_portal:true,role:'reader',graphics_manage:true}},admin={id:'admin',app_metadata:{rh_portal:true,role:'admin'}};
 const root='/Retail Hub/Gráficos',folder='FT-Pruebas';let calls=[],ticket={},liveUser=reader,meta={'.tag':'file',id:'id:graphic',name:'prueba.jpg',path_display:root+'/'+folder+'/prueba.jpg',path_lower:(root+'/'+folder+'/prueba.jpg').toLowerCase(),rev:'r1',size:3};
-const mocks={setting:async()=>null,supa:async(p)=>p==='/rest/v1/rpc/rh_record_graphic_metadata'?[]:liveUser,seal:async(type,v)=>{ticket={...v,type};return'ticket'},unseal:async(type)=>{assert.equal(ticket.type,type);return ticket},dbx:async(p,args)=>{calls.push({p,args});if(p==='files/get_metadata')return args.path===root+'/'+folder||args.path===(root+'/'+folder).toLowerCase()?{'.tag':'folder',path_display:root+'/'+folder,path_lower:(root+'/'+folder).toLowerCase()}:meta;if(p==='files/list_folder')return{entries:[],has_more:false};return{}},content:async(p,args,body)=>{calls.push({p,args,body});return new Response(JSON.stringify(p.endsWith('/start')?{session_id:'sid'}:meta))}};a.configureGraphicsTest(mocks);
+const mocks={setting:async(k)=>k==='graphics:specs'?JSON.stringify({'id:graphic':['Anterior','PVC',20,10,3]}):null,supa:async(p)=>p==='/rest/v1/rpc/rh_record_graphic_metadata'?[]:liveUser,seal:async(type,v)=>{ticket={...v,type};return'ticket'},unseal:async(type)=>{assert.equal(ticket.type,type);return ticket},dbx:async(p,args)=>{calls.push({p,args});if(p==='files/get_metadata')return args.path===root+'/'+folder||args.path===(root+'/'+folder).toLowerCase()?{'.tag':'folder',path_display:root+'/'+folder,path_lower:(root+'/'+folder).toLowerCase()}:meta;if(p==='files/list_folder')return{entries:[],has_more:false};return{}},content:async(p,args,body)=>{calls.push({p,args,body});return new Response(JSON.stringify(p.endsWith('/start')?{session_id:'sid'}:meta))}};a.configureGraphicsTest(mocks);
 function request(p,method='POST',body={},headers={}){return new Request('https://example.test/functions/v1/retailhub-api/'+p,{method,headers:{authorization:'Bearer test','content-type':'application/json',...headers},...(method==='GET'?{}:{body:body instanceof Uint8Array?body:JSON.stringify(body)})})}
 const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'),u);
 (async()=>{
@@ -59,7 +59,23 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  let specsSaved;
  mocks.setting=async(k,v)=>{if(v!==undefined){specsSaved=JSON.parse(v);return v;}return JSON.stringify({'id:graphic':['Anterior','PVC 3 mm',20,10,3,'Tres ubicaciones']});};a.configureGraphicsTest(mocks);
  response=await route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49});assert.equal(response.status,200);assert.equal(specsSaved['id:graphic'][4],3);assert.equal(specsSaved['id:graphic'][5],'Tres ubicaciones');
- await assert.rejects(()=>route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:0}),e=>e.status===400);
+ response=await route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:0});assert.equal(response.status,200);assert.equal(specsSaved['id:graphic'][4],0);
+ await assert.rejects(()=>route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:-1}),e=>e.status===400);
  response=await route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:3,notes:'Imprimir tres piezas'});assert.equal(response.status,200);assert.equal(specsSaved['id:graphic'][5],'Imprimir tres piezas');
+ // Visibility for both reader and delegated manager, and each individual access path.
+ const zero={...meta,id:'id:zero',name:'zero.jpg'},undefinedQuantity={...meta,id:'id:unspecified',name:'unspecified.jpg'};
+ const catalogSpecs={'id:graphic':['Visible','PVC',20,10,3],'id:zero':['Hidden','PVC',20,10,0]};
+ mocks.setting=async(k)=>k==='graphics:specs'?JSON.stringify(catalogSpecs):null;
+ mocks.supa=async()=>[];
+ mocks.dbx=async(p,args)=>{if(p==='files/list_folder')return{entries:[meta,zero,undefinedQuantity],has_more:false};if(p==='files/get_metadata')return [meta,zero,undefinedQuantity].find(x=>x.id===args.path);if(p==='files/get_temporary_link')return {link:'https://example.dropboxusercontent.com/test',metadata:{rev:'r1'}};throw Error('Unexpected '+p)};
+ a.configureGraphicsTest(mocks);
+ for(const user of [reader,manager]){
+  response=await route('graphics','GET',{},user);assert.deepEqual((await response.json()).graphics.map(x=>x.id),['id:graphic']);
+  for(const p of ['preview','delivery','download','original','link'])for(const id of [zero.id,undefinedQuantity.id])await assert.rejects(()=>route('graphics/'+p,'POST',{id,revision:'r1'},user),e=>e.status===404);
+  response=await route('graphics/delivery','POST',{id:meta.id,revision:'r1'},user);assert.equal(response.status,200);
+ }
+ await assert.rejects(()=>route('graphics/spec','PATCH',{id:zero.id,name:'X',material:'PVC',width:20,height:10,quantity:1},manager),e=>e.status===404);
+ response=await route('graphics','GET',{},admin);assert.equal((await response.json()).graphics.length,3);
+ response=await route('graphics/delivery','POST',{id:zero.id,revision:'r1'},admin);assert.equal(response.status,200);
  console.log('PASS: read-only denial, delegated permissions, no admin escalation, scoped deletion, version conflicts, file signatures, unchanged bytes and live permission refresh.');
 })().catch(e=>{console.error(e);process.exitCode=1});

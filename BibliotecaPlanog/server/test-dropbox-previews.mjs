@@ -25,6 +25,7 @@ globalThis.fetch=async (url,init)=>{
  const ok=(body,status=200)=>Response.json(body,{status});
  if(pathname==='/auth/v1/user')return ok({id:'viewer',app_metadata:{rh_portal:true,role,graphics_access:role==='reader',store_ids:storeAccess?[store]:[]}});
  if(pathname==='/oauth2/token')return ok({access_token:'fake',expires_in:3600});
+ if(pathname==='/rest/v1/rh_settings')return ok([{value:JSON.stringify({'id:graphic':['Vinil','PVC',20,10,1]})}]);
  if(pathname==='/rest/v1/rh_documents')return ok([{dropbox_id:'id:planogram',filename:'Plano.pdf',published,store_id:store,category:'Planogramas'}]);
  if(pathname==='/rest/v1/rh_stores')return ok([{id:store,enabled:true,dropbox_id:'id:store'}]);
  if(pathname==='/2/files/get_metadata'&&args.path==='id:store')return ok({'.tag':'folder',path_lower:'/retail hub/portal/tienda'});
