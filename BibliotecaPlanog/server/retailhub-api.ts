@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'graphics-print-visibility-1';
+const API_BUILD = 'graphics-bulk-import-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -559,6 +559,13 @@ function accessoryPermission(user:any,permission:AccessoryPermission){
 }
 function accessoryCanRead(user:any,data:any){return accessoryPermission(user,'view')||Array.isArray(data?.readers)&&data.readers.includes(user.id);}
 const graphicSpecs:Record<string,[string,string,number,number]>={"Bombas Andrew BM-G": ["FichasTecnicasControlesBombasP", "PVC 3ml", 15, 9], "Gatos y torres": ["FichasGatosHidraulicos", "PVC 3ml", 14, 9], "Mallas Andrew": ["FichasTecnicasMayas", "PVC 3ml", 11, 16.5], "Desbozadoras": ["FichasTecnicasDesmalezadorasyD", "PVC 3ml", 17.5, 30], "fichas supermaq3": ["FichasTecnicasSupermaqDobles", "PVC 3ml", 14.5, 14.5], "fichas supermaq": ["FichasTecnicasSupermaq", "PVC 3ml", 9.5, 14.5], "Aspiradoras": ["FichasAspira", "PVC 3ml", 22, 15], "Lijadoras-cepillos": ["FichasLijaCepilloSierraInglete", "PVC 3ml", 20, 12], "PASILLOS": ["Indicadores de pasillo", "PVC 3ml", 30, 36], "Poliuretano": ["FichaPoliuretano", "PVC 3ml", 39, 7], "Sopladoras y cortadoras": ["FichaSopladora", "PVC 3ml", 29, 17.5], "Bombas sumergibles": ["FichasTecnicasBombasSumEhidro", "PVC 3ml", 10, 15], "Lonas Andrew": ["FichasTecnicasLonas", "PVC 3ml", 7.5, 30], "Inversores": ["FichasInversores", "PVC 3ml", 12, 12], "Tanques de gas": ["FichastecnicasTanquesGas", "Iman 1 ml", 15, 20], "mallas1-109x42.jpg": ["Mallas1", "Estireno 1 ml", 120, 42], "mallas2-119x67.jpg": ["Mallas2", "Estireno 1 ml", 120, 67], "calentadores-86.50x15.5.jpg": ["CalentadorAltoValor", "Estireno 1 ml", 80, 15.5], "horario.jpg": ["Horario", "Recorte de Vinil para vidrio 2 colores", 29, 29], "abierto.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "cerrado.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "metodosdepago.jpg": ["Metodosdepago", "Estireno 1 ml", 30, 40], "precaucion-supermaq.jpg": ["precaucion smaq", "PVC 3ml", 40.5, 5]};
+type StoredGraphicSpec=[string,string,number|null,number|null,(number|null)?,string?,string?,string?];
+const tapeInstruction='con cinta doble cara, horizontal superior';
+function graphicInstruction(material:string){return /\b(?:PVC|Estireno)\b/i.test(material)?tapeInstruction:'';}
+async function commitGraphicSpecs(expected:string|null|undefined,next:Record<string,StoredGraphicSpec>,backup=false){
+ const ok=await supa('/rest/v1/rpc/rh_commit_graphic_specs',{method:'POST',body:JSON.stringify({p_expected:expected??null,p_value:JSON.stringify(next),p_backup:backup})});
+ if(ok!==true)throw new PortalError(409,'Las especificaciones cambiaron. Actualiza y vuelve a revisar antes de guardar.');
+}
 const graphicExt=/\.(jpe?g|png|psd|pdf)$/i;
 function graphicRoot(){return config().root.replace(/\/[^/]+$/,'')+'/Gráficos';}
 function canManageGraphics(user:any){return user.app_metadata?.role==='admin'||!portalViewer(user)&&user.app_metadata?.graphics_manage===true;}
@@ -825,7 +832,37 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   throw new PortalError(404,'Operación de subida no válida.');
  }
  const rawSpecs=(r.method==='PATCH'||p.length===1)?await setting('graphics:specs'):null;
- const overrides:Record<string,[string,string,number,number,(number|null)?,string?]>=rawSpecs?JSON.parse(rawSpecs):{};
+ const overrides:Record<string,StoredGraphicSpec>=rawSpecs?JSON.parse(rawSpecs):{};
+ if(r.method==='PATCH'&&p.length===2&&(p[1]==='import'||p[1]==='reset-quantities')){
+  if(user.app_metadata?.role!=='admin')throw new PortalError(403,'Solo administradores pueden realizar cambios masivos.');
+  const b=await bodyJSON(r,1500000),next={...overrides};
+  if(p[1]==='reset-quantities'){
+   if(b.confirm!==true)throw new PortalError(400,'Confirma el reinicio de cantidades.');
+   let changed=0;
+   for(const [id,s] of Object.entries(overrides)){if(s[4]!==0){const copy=[...s] as StoredGraphicSpec;copy[4]=0;next[id]=copy;changed++;}}
+   if(changed)await commitGraphicSpecs(rawSpecs,next,true);
+   return json({ok:true,changed});
+  }
+  if(!Array.isArray(b.rows)||!b.rows.length||b.rows.length>1000)throw new PortalError(400,'Importa de 1 a 1000 gráficos.');
+  const files=new Map<string,any>();let page=await dbx('files/list_folder',{path:graphicRoot(),recursive:true,limit:500});
+  for(;;){for(const e of page.entries.filter(graphicFile))files.set(e.id,e);if(!page.has_more)break;page=await dbx('files/list_folder/continue',{cursor:page.cursor});}
+  const seen=new Set<string>(),keys:string[]=[];
+  for(const row of b.rows){
+   const e=files.get(row?.id),spec=row?.spec;
+   if(!e||seen.has(row.id))throw new PortalError(400,'Hay gráficos duplicados o no disponibles.');
+   seen.add(row.id);
+   if(e.rev!==row.revision||JSON.stringify(overrides[row.id]??null)!==JSON.stringify(row.expected??null))throw new PortalError(409,'Cambió un gráfico desde la vista previa. Actualiza e importa de nuevo.');
+   if(!Array.isArray(spec)||spec.length!==8||typeof spec[0]!=='string'||!spec[0].trim()||spec[0].length>160||typeof spec[1]!=='string'||spec[1].length>160||![spec[2],spec[3]].every(v=>v===null||typeof v==='number'&&Number.isFinite(v)&&v>0)||!Number.isSafeInteger(spec[4])||spec[4]<0||spec[4]>10000||typeof spec[5]!=='string'||spec[5].length>1000||typeof spec[6]!=='string'||spec[6].length>2000||typeof spec[7]!=='string'||spec[7].length>80)throw new PortalError(400,'Hay especificaciones o cantidades no válidas.');
+   const previous=overrides[row.id];
+   const reverse=/(?:^|\n)\[retailhub:reverso=(id:[A-Za-z0-9_-]+|none)\]$/;
+   if((spec[5].match(reverse)?.[1]??null)!==(previous?.[5]?.match(reverse)?.[1]??null))throw new PortalError(400,'La importación no puede cambiar el reverso de un gráfico.');
+   next[row.id]=spec;keys.push(row.id,...graphicFolderKeys(graphicFolder(e)));
+  }
+  await commitGraphicSpecs(rawSpecs,next,true);
+  // Specification changes are saved atomically; metadata is ancillary.
+  try{await recordGraphicMetadata('edit',keys);}catch(error){console.error('graphic import metadata',error);}
+  return json({ok:true,changed:seen.size});
+ }
  if(r.method==='PATCH'&&p.length===2&&p[1]==='spec'){
   requireGraphicManager(user);
   const {id,name,material,width,height,quantity,notes}=await bodyJSON(r,4096);
@@ -835,8 +872,9 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
   if(quantity!==undefined&&quantity!==null&&(!Number.isSafeInteger(quantity)||quantity<0||quantity>10000))throw new PortalError(400,'Indica una cantidad entera de 0 a 10000 piezas.');
   if(notes!==undefined&&(typeof notes!=='string'||notes.length>1000))throw new PortalError(400,'Usa indicaciones de hasta 1000 caracteres.');
   const previous=overrides[id];
-  const spec:[string,string,number,number,(number|null)?,string?]=[name.trim(),material.trim(),width,height,quantity===undefined?graphicPrintQuantity(previous):quantity??0,notes===undefined?(previous?.[5]||''):notes.trim()];
-  await setting('graphics:specs',JSON.stringify({...overrides,[id]:spec}));
+  const spec:StoredGraphicSpec=[name.trim(),material.trim(),width,height,quantity===undefined?graphicPrintQuantity(previous):quantity??0,notes===undefined?(previous?.[5]||''):notes.trim()];
+  if(previous?.[6]!==undefined)spec[6]=previous[6];if(previous?.[7]!==undefined)spec[7]=previous[7];
+  await commitGraphicSpecs(rawSpecs,{...overrides,[id]:spec});
   const rows=await recordGraphicMetadata('edit',[id,...graphicFolderKeys(graphicFolder(e))]);
   return json({spec,editedAt:rows.find((row:any)=>row.key===id)?.edited_at});
  }
@@ -861,7 +899,7 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
     if(!graphicVisible(user,overrides[e.id]))continue;
     const stamp=history.get(e.id);
     const downloads=history.get(graphicDownloadKey(e.id,e.rev))?.downloads??0;
-    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
+    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,printInstruction:graphicInstruction(spec?.[1]||''),...(user.app_metadata?.role==='admin'?{override:overrides[e.id]??null}:{}),group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
    }
    if(!l.has_more)break;
    l=await dbx('files/list_folder/continue',{cursor:l.cursor});

@@ -57,7 +57,7 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  await route('graphics/upload/finish','POST',new Uint8Array(),manager,{...headers,'X-Upload-Offset':'3'});const finished=calls.find(x=>x.p==='files/upload_session/finish');assert.equal(finished.args.commit.mode.update,'r1');assert.equal(finished.args.commit.autorename,false);
  const session=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/portal-session.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;const c={exports:{}};vm.createContext(c);vm.runInContext(session,c);const u={id:'1',name:'Test',username:'test',role:'reader',enabled:true,graphics_access:true,graphics_manage:false};assert.notEqual(c.exports.portalAccessKey(u),c.exports.portalAccessKey({...u,graphics_manage:true}));assert.notEqual(c.exports.retainPortalIdentity(u,{...u,graphics_manage:true}),u);
  let specsSaved;
- mocks.setting=async(k,v)=>{if(v!==undefined){specsSaved=JSON.parse(v);return v;}return JSON.stringify({'id:graphic':['Anterior','PVC 3 mm',20,10,3,'Tres ubicaciones']});};a.configureGraphicsTest(mocks);
+ mocks.setting=async(k,v)=>{if(v!==undefined){specsSaved=JSON.parse(v);return v;}return JSON.stringify({'id:graphic':['Anterior','PVC 3 mm',20,10,3,'Tres ubicaciones']});};mocks.supa=async(p,init)=>{if(p.endsWith('/rh_commit_graphic_specs')){specsSaved=JSON.parse(JSON.parse(init.body).p_value);return true;}return [];};a.configureGraphicsTest(mocks);
  response=await route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49});assert.equal(response.status,200);assert.equal(specsSaved['id:graphic'][4],3);assert.equal(specsSaved['id:graphic'][5],'Tres ubicaciones');
  response=await route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:0});assert.equal(response.status,200);assert.equal(specsSaved['id:graphic'][4],0);
  await assert.rejects(()=>route('graphics/spec','PATCH',{id:'id:graphic',name:'Catálogo',material:'Cartoncillo',width:118,height:49,quantity:-1}),e=>e.status===400);
@@ -77,5 +77,17 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  await assert.rejects(()=>route('graphics/spec','PATCH',{id:zero.id,name:'X',material:'PVC',width:20,height:10,quantity:1},manager),e=>e.status===404);
  response=await route('graphics','GET',{},admin);assert.equal((await response.json()).graphics.length,3);
  response=await route('graphics/delivery','POST',{id:zero.id,revision:'r1'},admin);assert.equal(response.status,200);
+ const importEnv={exports:{}};vm.createContext(importEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-import.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,importEnv);
+ const {parseGraphicRows,prepareGraphicImport}=importEnv.exports;
+ const sample=[{id:'id:a',name:'Ficha 12345.jpg',folder:'FT',revision:'r1',spec:['Old','PVC',20,10,7,'Old note'],override:['Old','PVC',20,10,7,'Old note']},{id:'id:b',name:'123456.jpg',folder:'FT',revision:'r1'}];
+ const preview=parseGraphicRows([['Planograma','Código','Descripción','Cantidad'],['P1','12345','Nueva','1'],['P2','12345','Nueva','2'],['P3','99999','No existe','4']],sample);
+ assert.equal(preview[0].match,'id:a');assert.equal(preview[2].match,'');const changes=prepareGraphicImport(preview,sample);assert.equal(changes.length,1);assert.equal(changes[0].spec[4],3);assert.equal(changes[0].spec[5],'Old note');assert.equal(changes[0].spec[6],'P1 · P2');assert.equal(changes[0].spec[1],'PVC');
+ let bulkSaved;
+ mocks.supa=async(p,init)=>{if(p.endsWith('/rh_commit_graphic_specs')){bulkSaved=JSON.parse(JSON.parse(init.body).p_value);return true;}return [];};a.configureGraphicsTest(mocks);
+ for(const user of [reader,manager])for(const path of ['import','reset-quantities'])await assert.rejects(()=>route('graphics/'+path,'PATCH',{},user),e=>e.status===403);
+ const incoming={id:meta.id,revision:'r1',expected:catalogSpecs[meta.id],spec:['Updated','PVC',20,10,2,'','Plan A','10001']};
+ await route('graphics/import','PATCH',{rows:[incoming]},admin);assert.equal(bulkSaved[meta.id][4],2);assert.equal(bulkSaved[meta.id][6],'Plan A');assert.deepEqual(bulkSaved[zero.id],catalogSpecs[zero.id]);assert(!bulkSaved[undefinedQuantity.id]);
+ await assert.rejects(()=>route('graphics/import','PATCH',{rows:[{...incoming,expected:null}]},admin),e=>e.status===409);
+ await route('graphics/reset-quantities','PATCH',{confirm:true},admin);assert.equal(bulkSaved[meta.id][4],0);assert.equal(bulkSaved[meta.id][0],'Visible');
  console.log('PASS: read-only denial, delegated permissions, no admin escalation, scoped deletion, version conflicts, file signatures, unchanged bytes and live permission refresh.');
 })().catch(e=>{console.error(e);process.exitCode=1});
