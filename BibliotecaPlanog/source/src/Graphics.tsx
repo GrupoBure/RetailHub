@@ -98,19 +98,24 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  const dialog=useRef<HTMLDialogElement>(null);
  const [items,setItems]=useState<Graphic[]>([]),[query,setQuery]=useState(''),[folder,setFolder]=useState(''),[selected,setSelected]=useState<Graphic|null>(null),[link,setLink]=useState<{url:string}|null>(null),[error,setError]=useState(''),[fileError,setFileError]=useState(''),[loading,setLoading]=useState(true);
  useEffect(()=>{const c=new AbortController();ref.current('graphics',{signal:c.signal}).then(d=>{if(!c.signal.aborted){setItems(d.graphics.map(catalogGraphic).filter((g:Graphic)=>isAdmin||(g.spec?.[4]??0)>0));setLabels(d.labels||{});setRealFolders(d.folders||[]);setFolderDates(d.folderDates||{});}}).catch(e=>{if(!c.signal.aborted)setError(e.message);}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[]);
- const [importRows,setImportRows]=useState<ExcelRow[]|null>(null),[bulkBusy,setBulkBusy]=useState(false),[bulkError,setBulkError]=useState(''),[bulkMessage,setBulkMessage]=useState(''),[skipUnmatched,setSkipUnmatched]=useState(false),[matchRow,setMatchRow]=useState<number|null>(null);
+ const [importRows,setImportRows]=useState<ExcelRow[]|null>(null),[bulkBusy,setBulkBusy]=useState(false),[bulkError,setBulkError]=useState(''),[bulkMessage,setBulkMessage]=useState(''),[importFilter,setImportFilter]=useState<'pending'|'all'>('pending'),[matchRow,setMatchRow]=useState<number|null>(null),[matchSearch,setMatchSearch]=useState('');
  const importInput=useRef<HTMLInputElement>(null);
  const proposed=importRows?prepareGraphicImport(importRows,items):[];
- const unresolved=importRows?.filter(r=>!r.match||r.error).length??0;
+ const problemByLine=new Map<number,string>();
+ for(const r of importRows||[]){if(r.error)problemByLine.set(r.line,r.error+'; corrige el Excel y vuelve a cargarlo.');else if(!r.match||!items.some(g=>g.id===r.match))problemByLine.set(r.line,r.matchIssue||'Selecciona un gráfico disponible.');}
+ for(const row of proposed)if(row.conflict)for(const line of row.lines)problemByLine.set(line,row.issues.join(' '));
+ const unresolved=problemByLine.size;
+ const visibleImportRows=(importRows||[]).map((r,i)=>({r,i})).filter(({r})=>importFilter==='all'||problemByLine.has(r.line));
+ const importReady=!!importRows?.length&&unresolved===0&&proposed.length>0&&proposed.reduce((n,r)=>n+r.lines.length,0)===importRows.length;
  async function readImport(file?:File){
-  if(!file)return;setBulkBusy(true);setBulkError('');setBulkMessage('');setImportRows(null);setSkipUnmatched(false);setMatchRow(null);
-  try{if(!/\.xlsx$/i.test(file.name)||file.size>20000000)throw Error('Elige un Excel XLSX de hasta 20 MB.');const {readXlsx}=await import('./quote-import');const rows=await readXlsx(await file.arrayBuffer(),1001,true);const current=await refreshGraphics();const parsed=parseGraphicRows(rows,current.graphics.map(catalogGraphic));if(!parsed.length)throw Error('No se encontraron filas para importar.');setImportRows(parsed);}
+  if(!file)return;setBulkBusy(true);setBulkError('');setBulkMessage('');setImportRows(null);setImportFilter('pending');setMatchRow(null);setMatchSearch('');
+  try{if(!/\.xlsx$/i.test(file.name)||file.size>20000000)throw Error('Elige un Excel XLSX de hasta 20 MB.');const {readXlsx}=await import('./quote-import');const rows=await readXlsx(await file.arrayBuffer(),1001,true);const current=await refreshGraphics();const parsed=parseGraphicRows(rows,current.graphics.map(catalogGraphic));if(!parsed.length)throw Error('No se encontraron filas para importar.');setImportRows(parsed);if(parsed.every(r=>r.match&&!r.error)&&!prepareGraphicImport(parsed,current.graphics.map(catalogGraphic)).some(r=>r.conflict))setImportFilter('all');}
   catch(e){setBulkError((e as Error).message);}finally{setBulkBusy(false);}
  }
  async function applyImport(){
-  if(!importRows||!proposed.length||proposed.some(r=>r.conflict)||unresolved&&!skipUnmatched)return;
+  if(!importReady||!importRows)return;
   setBulkBusy(true);setBulkError('');
-  try{const result=await api('graphics/import',{method:'PATCH',body:JSON.stringify({rows:proposed.map(({id,revision,expected,spec})=>({id,revision,expected,spec}))})});setImportRows(null);setBulkMessage(result.changed+' gráficos actualizados. Los demás quedaron intactos.');await refreshGraphics();}
+  try{const result=await api('graphics/import',{method:'PATCH',body:JSON.stringify({sourceLines:importRows.map(r=>r.line),rows:proposed.map(({id,revision,expected,spec,lines})=>({id,revision,expected,spec,lines}))})});setImportRows(null);setBulkMessage(result.changed+' gráficos actualizados. Los demás quedaron intactos.');await refreshGraphics();}
   catch(e){setBulkError((e as Error).message);}finally{setBulkBusy(false);}
  }
  async function resetQuantities(){
@@ -302,13 +307,23 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  </div>}
  {bulkMessage&&<p role="status">{bulkMessage}</p>}{bulkError&&<p className="error-banner" role="alert">{bulkError}</p>}
  {isAdmin&&importRows&&<section className="ex-notes" style={{padding:16,margin:'12px 0',borderRadius:12}}>
- <div style={{display:'flex',justifyContent:'space-between',alignItems:'center'}}><h2>Revisar importación</h2><button className="secondary small" disabled={bulkBusy} onClick={()=>setImportRows(null)}><X size={16}/> Cerrar</button></div>
- <p>{importRows.length} filas · {proposed.length} gráficos identificados · {unresolved} filas pendientes. Las cantidades repetidas del mismo archivo se suman. Los gráficos ausentes del Excel no se modifican.</p>
- <div style={{maxHeight:320,overflow:'auto'}}><table style={{width:'100%',textAlign:'left'}}><thead><tr><th>Fila / Código</th><th>Descripción / Planograma</th><th>Cantidad</th><th>Gráfico de destino</th></tr></thead><tbody>{importRows.map((r,i)=><tr key={r.line}><td>{r.line} / {r.code||'—'}</td><td>{r.description}<small style={{display:'block'}}>{r.planogram}</small></td><td>{r.quantity}</td><td>{r.error?<span role="alert">{r.error}</span>:matchRow===i?<select aria-label={'Gráfico de fila '+r.line} disabled={bulkBusy} value={r.match} onChange={e=>{setImportRows(rs=>rs?.map((x,j)=>i===j?{...x,match:e.target.value}:x)||null);setMatchRow(null);}}><option value="">Sin coincidencia: elegir o excluir</option>{items.map(g=><option key={g.id} value={g.id}>{g.folder} / {g.name}</option>)}</select>:<button className="secondary small" disabled={bulkBusy} onClick={()=>setMatchRow(i)}>{r.match?(items.find(g=>g.id===r.match)?.name||r.match):'Elegir gráfico'}</button>}</td></tr>)}</tbody></table></div>
- {proposed.some(r=>r.conflict)&&<p role="alert">Hay descripciones, códigos, medidas o detalles incompatibles para un mismo gráfico, cantidades demasiado altas o versiones faltantes. Corrige el Excel o selecciona otro destino. Filas: {proposed.filter(r=>r.conflict).flatMap(r=>r.lines).join(', ')}.</p>}
- {unresolved>0&&<label style={{display:'flex',alignItems:'center',gap:8}}><input style={{width:'auto'}} type="checkbox" checked={skipUnmatched} onChange={e=>setSkipUnmatched(e.target.checked)}/> Omitir explícitamente las {unresolved} filas sin resolver</label>}
- <details><summary>Ver cambios propuestos ({proposed.length})</summary><div style={{maxHeight:240,overflow:'auto'}}><table style={{width:'100%',textAlign:'left'}}><thead><tr><th>Destino</th><th>Descripción final</th><th>Anterior → nueva</th><th>Planograma</th></tr></thead><tbody>{proposed.map(r=><tr key={r.id}><td>{r.folder}/{r.name}</td><td>{r.spec[0]}</td><td>{r.previous} → {r.spec[4]}</td><td>{r.spec[6]}</td></tr>)}</tbody></table></div></details>
- <button className="primary" disabled={bulkBusy||!proposed.length||proposed.some(r=>r.conflict)||!!unresolved&&!skipUnmatched} onClick={()=>void applyImport()}>Aplicar cambios a {proposed.length} gráficos</button>
+ <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><h2>Revisar importación</h2><button className="secondary small" disabled={bulkBusy} onClick={()=>setImportRows(null)}><X size={16}/> Cerrar</button></div>
+ <div role="status" style={{padding:12,borderRadius:8,background:unresolved?'#fff1df':'#e2f5e9',color:unresolved?'#8a4600':'#145138',marginBottom:12}}>
+ <strong>{unresolved?'Importación bloqueada: revisa '+unresolved+' filas':'Validación completa: todo listo para importar'}</strong>
+ <p style={{margin:'5px 0 0'}}>{unresolved?'No se guardará ningún cambio hasta resolver todos los errores. Puedes elegir los archivos faltantes o corregir y volver a cargar el Excel.':'Puedes aplicar todos los cambios en una sola operación. Los gráficos que no estén en el Excel no se modificarán.'}</p>
+ </div>
+ <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',marginBottom:12}}>
+ <button className={importFilter==='pending'?'primary small':'secondary small'} aria-pressed={importFilter==='pending'} onClick={()=>setImportFilter('pending')}>Por revisar ({unresolved})</button>
+ <button className={importFilter==='all'?'primary small':'secondary small'} aria-pressed={importFilter==='all'} onClick={()=>setImportFilter('all')}>Todas ({importRows.length})</button>
+ <span style={{fontSize:13}}>{importRows.length-unresolved} filas correctas · {proposed.filter(r=>!r.conflict).length} gráficos válidos</span>
+ </div>
+ <div style={{maxHeight:440,overflow:'auto'}}><table style={{width:'100%',textAlign:'left',borderCollapse:'collapse'}}><thead style={{position:'sticky',top:0,background:'#f2f6f8',zIndex:1}}><tr><th>Fila / Código</th><th>Descripción / Planograma</th><th>Cantidad</th><th>Gráfico de destino y revisión</th></tr></thead><tbody>{visibleImportRows.map(({r,i})=>{const issue=problemByLine.get(r.line);return <tr key={r.line} style={{background:issue?'#fff8ed':undefined}}><td style={{padding:'10px 6px'}}>{r.line} / {r.code||'—'}</td><td>{r.description}<small style={{display:'block'}}>{r.planogram}</small></td><td>{r.quantity}</td><td style={{padding:'10px 6px',minWidth:230}}>
+ <strong style={{display:'block',color:issue?'#9a4e00':'#16734b',fontSize:12}}>{issue?'Requiere revisión':'✓ Correcto'}</strong>
+ {issue&&<small style={{display:'block',color:'#8a4600',margin:'4px 0 8px'}}>{issue}</small>}
+ {!r.error&&(matchRow===i?<div><input aria-label={'Buscar destino para fila '+r.line} autoFocus placeholder="Buscar por nombre, código o carpeta" value={matchSearch} onChange={e=>setMatchSearch(e.target.value)}/><select aria-label={'Gráfico de fila '+r.line} disabled={bulkBusy} value={r.match} onChange={e=>{setImportRows(rs=>rs?.map((x,j)=>i===j?{...x,match:e.target.value}:x)||null);setMatchRow(null);}}><option value="">Selecciona un gráfico</option>{items.filter(g=>g.id===r.match||[g.name,g.folder,g.spec?.[0],g.spec?.[7]].join(' ').toLowerCase().includes(matchSearch.toLowerCase())).map(g=><option key={g.id} value={g.id}>{g.folder} / {g.name}</option>)}</select><button className="secondary small" onClick={()=>setMatchRow(null)}>Cancelar</button></div>:<button className="secondary small" disabled={bulkBusy} onClick={()=>{setMatchRow(i);setMatchSearch('');}}>{r.match?(items.find(g=>g.id===r.match)?.name||'Cambiar destino'):'Elegir gráfico'}</button>)}
+ </td></tr>;})}</tbody></table>{!visibleImportRows.length&&<p>No hay filas pendientes de revisión.</p>}</div>
+ {importReady&&<details><summary>Ver cambios propuestos ({proposed.length})</summary><div style={{maxHeight:240,overflow:'auto'}}><table style={{width:'100%',textAlign:'left'}}><thead><tr><th>Destino</th><th>Descripción final</th><th>Anterior → nueva</th><th>Planograma</th></tr></thead><tbody>{proposed.map(r=><tr key={r.id}><td>{r.folder}/{r.name}</td><td>{r.spec[0]}</td><td>{r.previous} → {r.spec[4]}</td><td>{r.spec[6]}</td></tr>)}</tbody></table></div></details>}
+ <div style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:14}}><button className="secondary" disabled={bulkBusy} onClick={()=>importInput.current?.click()}>Cargar Excel corregido</button><button className="primary" disabled={bulkBusy||!importReady} onClick={()=>void applyImport()}>{unresolved?'Resuelve las '+unresolved+' filas pendientes':'Aplicar cambios a '+proposed.length+' gráficos'}</button></div>
  </section>}
  {assetMessage&&<p role="status">{assetMessage}</p>}
  {assetError&&!selected&&<p className="error-banner" role="alert">{assetError}</p>}

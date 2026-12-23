@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'graphics-print-notes-persisted-1';
+const API_BUILD = 'graphics-import-strict-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -842,6 +842,10 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
    return json({ok:true,changed});
   }
   if(!Array.isArray(b.rows)||!b.rows.length||b.rows.length>1000)throw new PortalError(400,'Importa de 1 a 1000 gráficos.');
+  const sourceLines=b.sourceLines;
+  if(!Array.isArray(sourceLines)||!sourceLines.length||sourceLines.length>1000||sourceLines.some((line:any)=>!Number.isSafeInteger(line)||line<2)||new Set(sourceLines).size!==sourceLines.length)throw new PortalError(400,'Actualiza la página y vuelve a cargar todo el Excel. No se permiten importaciones parciales.');
+  const included=b.rows.flatMap((row:any)=>Array.isArray(row?.lines)&&row.lines.length?row.lines:[null]);
+  if(included.length!==sourceLines.length||new Set(included).size!==included.length||included.some((line:any)=>!sourceLines.includes(line)))throw new PortalError(400,'Hay filas sin resolver. No se guardó ningún cambio.');
   const files=new Map<string,any>();let page=await dbx('files/list_folder',{path:graphicRoot(),recursive:true,limit:500});
   for(;;){for(const e of page.entries.filter(graphicFile))files.set(e.id,e);if(!page.has_more)break;page=await dbx('files/list_folder/continue',{cursor:page.cursor});}
   const seen=new Set<string>(),keys:string[]=[];
