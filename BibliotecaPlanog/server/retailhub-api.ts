@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'graphics-bulk-import-1';
+const API_BUILD = 'graphics-print-notes-persisted-1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -560,8 +560,6 @@ function accessoryPermission(user:any,permission:AccessoryPermission){
 function accessoryCanRead(user:any,data:any){return accessoryPermission(user,'view')||Array.isArray(data?.readers)&&data.readers.includes(user.id);}
 const graphicSpecs:Record<string,[string,string,number,number]>={"Bombas Andrew BM-G": ["FichasTecnicasControlesBombasP", "PVC 3ml", 15, 9], "Gatos y torres": ["FichasGatosHidraulicos", "PVC 3ml", 14, 9], "Mallas Andrew": ["FichasTecnicasMayas", "PVC 3ml", 11, 16.5], "Desbozadoras": ["FichasTecnicasDesmalezadorasyD", "PVC 3ml", 17.5, 30], "fichas supermaq3": ["FichasTecnicasSupermaqDobles", "PVC 3ml", 14.5, 14.5], "fichas supermaq": ["FichasTecnicasSupermaq", "PVC 3ml", 9.5, 14.5], "Aspiradoras": ["FichasAspira", "PVC 3ml", 22, 15], "Lijadoras-cepillos": ["FichasLijaCepilloSierraInglete", "PVC 3ml", 20, 12], "PASILLOS": ["Indicadores de pasillo", "PVC 3ml", 30, 36], "Poliuretano": ["FichaPoliuretano", "PVC 3ml", 39, 7], "Sopladoras y cortadoras": ["FichaSopladora", "PVC 3ml", 29, 17.5], "Bombas sumergibles": ["FichasTecnicasBombasSumEhidro", "PVC 3ml", 10, 15], "Lonas Andrew": ["FichasTecnicasLonas", "PVC 3ml", 7.5, 30], "Inversores": ["FichasInversores", "PVC 3ml", 12, 12], "Tanques de gas": ["FichastecnicasTanquesGas", "Iman 1 ml", 15, 20], "mallas1-109x42.jpg": ["Mallas1", "Estireno 1 ml", 120, 42], "mallas2-119x67.jpg": ["Mallas2", "Estireno 1 ml", 120, 67], "calentadores-86.50x15.5.jpg": ["CalentadorAltoValor", "Estireno 1 ml", 80, 15.5], "horario.jpg": ["Horario", "Recorte de Vinil para vidrio 2 colores", 29, 29], "abierto.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "cerrado.jpg": ["Abierto/Cerrado", "Estireno 1 ml impreso ambos lados", 28, 21], "metodosdepago.jpg": ["Metodosdepago", "Estireno 1 ml", 30, 40], "precaucion-supermaq.jpg": ["precaucion smaq", "PVC 3ml", 40.5, 5]};
 type StoredGraphicSpec=[string,string,number|null,number|null,(number|null)?,string?,string?,string?];
-const tapeInstruction='con cinta doble cara, horizontal superior';
-function graphicInstruction(material:string){return /\b(?:PVC|Estireno)\b/i.test(material)?tapeInstruction:'';}
 async function commitGraphicSpecs(expected:string|null|undefined,next:Record<string,StoredGraphicSpec>,backup=false){
  const ok=await supa('/rest/v1/rpc/rh_commit_graphic_specs',{method:'POST',body:JSON.stringify({p_expected:expected??null,p_value:JSON.stringify(next),p_backup:backup})});
  if(ok!==true)throw new PortalError(409,'Las especificaciones cambiaron. Actualiza y vuelve a revisar antes de guardar.');
@@ -899,7 +897,7 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
     if(!graphicVisible(user,overrides[e.id]))continue;
     const stamp=history.get(e.id);
     const downloads=history.get(graphicDownloadKey(e.id,e.rev))?.downloads??0;
-    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,printInstruction:graphicInstruction(spec?.[1]||''),...(user.app_metadata?.role==='admin'?{override:overrides[e.id]??null}:{}),group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
+    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,...(user.app_metadata?.role==='admin'?{override:overrides[e.id]??null}:{}),group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
    }
    if(!l.has_more)break;
    l=await dbx('files/list_folder/continue',{cursor:l.cursor});
