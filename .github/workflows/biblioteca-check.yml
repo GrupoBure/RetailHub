@@ -43,6 +43,11 @@ jobs:
         run: node ../server/test-exhibitors.mjs
       - name: Validar consulta de exhibidores en lote
         run: node ../server/test-exhibit-batch.mjs
+      - name: Verificar cantidades y acceso a gráficos
+        run: |
+          node scripts/test-graphics-management.cjs
+          node ../server/test-dropbox-previews.mjs
+          node ../server/test-graphic-deliveries.mjs
       - name: Revisar archivos de salida
         run: |
           test -s dist/index.html
