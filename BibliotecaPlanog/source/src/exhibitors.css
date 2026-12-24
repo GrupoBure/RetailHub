@@ -14,3 +14,21 @@
 
 /* Aviso no modal junto al cursor: no cubre el punto pulsado si hay espacio. */
 .ex-mount-popover{position:fixed;z-index:490;box-sizing:border-box;width:min(350px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;overscroll-behavior:contain;background:#fff8e6;border:1px solid #e2bd6b;border-left:4px solid #c98a18;border-radius:11px;padding:13px 14px;box-shadow:0 8px 28px #33270c35;color:#654b1d;font-family:inherit;font-size:13px;line-height:1.55}.ex-mount-popover-heading{display:flex;align-items:flex-start;gap:9px}.ex-mount-popover-heading>svg{color:#a66b10;flex-shrink:0;margin-top:2px}.ex-mount-popover-heading>strong{font-size:14px;line-height:1.4;flex:1}.ex-mount-popover-close{border:0;background:transparent;color:#805611;display:grid;place-items:center;width:30px;height:30px;flex-shrink:0;border-radius:6px;cursor:pointer}.ex-mount-popover-close:hover{background:#f6e8c5}.ex-mount-popover p{margin:8px 0 10px;overflow-wrap:anywhere}.ex-mount-popover-action{border:0;background:transparent;padding:5px 0;color:#805611;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:3px;text-align:left;cursor:pointer}.ex-mount-popover button:focus-visible{outline:2px solid #a66b10;outline-offset:2px}
+
+/* Materials belong to the same product dialog as the commercial reference. */
+.ex-modal-mount-summary{border:1px solid #d9e5e1;background:#f7faf9;border-radius:12px;padding:14px;margin:14px 0 20px}
+.ex-modal-mount-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.ex-modal-mount-title h3{font-size:16px;margin:0!important;color:#153e40}
+.ex-modal-mount-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.ex-modal-mount-group{padding:12px;background:white;border:1px solid #e1ebe7;border-radius:9px;min-width:0}
+.ex-modal-mount-group h4{font-size:13px;margin:0 0 10px;color:#335653}
+.ex-modal-mount-group ul{display:grid;gap:8px;padding:0;margin:0;list-style:none}
+.ex-modal-mount-group li{display:flex;align-items:center;gap:9px;padding:8px 0;border-top:1px solid #edf1ef;min-width:0}
+.ex-modal-mount-group li img{width:40px;height:40px;object-fit:contain;border-radius:5px;flex:none;background:#fff}
+.ex-modal-mount-part{display:grid;flex:1;gap:3px;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.ex-modal-mount-part strong{font-size:15px;color:#173c49}
+.ex-modal-mount-part a{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:#08795a}
+.ex-modal-mount-qty{align-self:flex-start;white-space:nowrap;padding:4px 6px;background:#e9f5ef;border-radius:5px;color:#155a43;font-size:11px;font-weight:600}
+.ex-modal-mount-notes{margin-top:12px;border-top:1px solid #dce7e2;padding-top:10px;font-size:13px}
+.ex-modal-mount-notes p{white-space:pre-wrap;margin:6px 0 0;overflow-wrap:anywhere}
+@media(max-width:650px){.ex-modal-mount-grid{grid-template-columns:1fr}.ex-modal-mount-title{flex-wrap:wrap}}
