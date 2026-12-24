@@ -572,11 +572,12 @@ function graphicAccess(user:any){return portalViewer(user)||canManageGraphics(us
 function graphicFile(e:any){return e?.['.tag']==='file'&&typeof e.name==='string'&&graphicExt.test(e.name)&&typeof e.path_lower==='string'&&e.path_lower.startsWith(graphicRoot().toLowerCase()+'/')&&!e.path_lower.split('/').includes('guías de impresión');}
 function graphicPrintQuantity(spec:unknown){const q=Array.isArray(spec)?spec[4]:null;return typeof q==='number'&&Number.isSafeInteger(q)&&q>0?q:0;}
 function graphicVisible(user:any,spec:unknown){return user.app_metadata?.role==='admin'||graphicPrintQuantity(spec)>0;}
-async function requireVisibleGraphic(user:any,file:any){
+async function requireVisibleGraphic(user:any,file:any,enabledOnly=false){
  if(!graphicFile(file))throw new PortalError(404,'Gráfico no disponible.');
- if(user.app_metadata?.role==='admin')return;
+ if(user.app_metadata?.role==='admin'&&!enabledOnly)return;
  const overrides=JSON.parse(await setting('graphics:specs')||'{}');
  if(!graphicVisible(user,overrides[file.id]))throw new PortalError(404,'Gráfico no disponible.');
+ if(enabledOnly&&graphicPrintQuantity(overrides[file.id])===0)throw new PortalError(409,'El gráfico ya no está habilitado para imprimir. Actualiza la lista y vuelve a descargar.');
 }
 function graphicFolder(e:any){return e.path_display.slice(graphicRoot().length+1).split('/').slice(0,-1).join('/');}
 function graphicFolderKeys(folder:string){
@@ -701,10 +702,10 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
  if(r.method==='GET'&&p.length===2&&p[1]==='access')return json({allowed:graphicAccess(user),manage:canManageGraphics(user)});
  if(!graphicAccess(user))throw new PortalError(403,'No tienes acceso a Gráficos.');
  if(r.method==='POST'&&p.length===2&&(p[1]==='preview'||p[1]==='delivery')){
-  const {id,revision,detail}=await bodyJSON(r,2048);
+  const {id,revision,detail,enabledOnly}=await bodyJSON(r,2048);
   if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id))throw new PortalError(404,'Gráfico no disponible.');
   const file=await dbx('files/get_metadata',{path:id});
-  await requireVisibleGraphic(user,file);
+  await requireVisibleGraphic(user,file,p[1]==='delivery'&&enabledOnly===true);
   if(revision!==undefined&&revision!==file.rev)throw new PortalError(409,'El gráfico cambió. Actualiza la página para consultar la nueva versión.');
   return json({url:p[1]==='preview'?await graphicPreview(file,detail===true):await dropboxDelivery(id,file.rev)});
  }
