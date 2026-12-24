@@ -77,6 +77,15 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  await assert.rejects(()=>route('graphics/spec','PATCH',{id:zero.id,name:'X',material:'PVC',width:20,height:10,quantity:1},manager),e=>e.status===404);
  response=await route('graphics','GET',{},admin);assert.equal((await response.json()).graphics.length,3);
  response=await route('graphics/delivery','POST',{id:zero.id,revision:'r1'},admin);assert.equal(response.status,200);
+ // All bulk deliveries enforce current print quantities, including administrators.
+ for(const user of [admin,reader,manager]){
+  for(const id of [zero.id,undefinedQuantity.id])await assert.rejects(()=>route('graphics/delivery','POST',{id,revision:'r1',enabledOnly:true},user),e=>[404,409].includes(e.status));
+  response=await route('graphics/delivery','POST',{id:meta.id,revision:'r1',enabledOnly:true},user);assert.equal(response.status,200);
+ }
+ const helperEnv={exports:{}};vm.createContext(helperEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-download.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,helperEnv);
+ const {enabledGraphicDownloads}=helperEnv.exports;
+ const selection=[{id:'active',folder:'A',spec:['','',0,0,3]},{id:'zero',folder:'A',spec:['','',0,0,0]},{id:'unset',folder:'A'},{id:'fallback',folder:'A',spec:['','',0,0,5],override:null},{id:'other',folder:'A',group:'B',spec:['','',0,0,2]}];
+ assert.deepEqual(Array.from(enabledGraphicDownloads(selection),g=>g.id),['active','other']);assert.deepEqual(Array.from(enabledGraphicDownloads(selection,'A'),g=>g.id),['active']);assert.equal(enabledGraphicDownloads(selection,'C').length,0);
  const importEnv={exports:{}};vm.createContext(importEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-import.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,importEnv);
  const {parseGraphicRows,prepareGraphicImport}=importEnv.exports;
  const sample=[{id:'id:a',name:'Ficha 12345.jpg',folder:'FT',revision:'r1',spec:['Old','PVC',20,10,7,'Old note'],override:['Old','PVC',20,10,7,'Old note']},{id:'id:b',name:'123456.jpg',folder:'FT',revision:'r1'}];
