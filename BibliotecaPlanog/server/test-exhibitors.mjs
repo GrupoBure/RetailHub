@@ -105,7 +105,8 @@ await check('purchase workbook excludes replaced code, adds extras and consolida
  const config={data,points:{[uid]:point}};
  const t=mountTables([config,{data,points:{}}]);assert.deepEqual(t.consolidated.slice(1).map(r=>[r[0],r[4]]),[['12345','1'],['45782','3']]);assert.equal(t.exhibited.length,3);assert.equal(t.actual.length,3);assert.equal(t.extras.length,2);
  assert.throws(()=>mountTables([{data,points:{[uid]:{...point,code:'99999'}}}]),/cambió/);
- const book=mountWorkbook([config]);assert.equal(new DataView(book.buffer).getUint32(0,true),0x04034b50);const zip=new TextDecoder().decode(book);for(const name of ['Productos exhibidos','Montaje real','Complementos','Pedido consolidado','sheet4.xml'])assert.ok(zip.includes(name));
+ const {mountAdvice}=await import(uri(read('../source/src/exhibit-mount-advice.ts')));assert.match(mountAdvice('12345',point).text,/No comprar el código exhibido 12345/);assert.doesNotMatch(mountAdvice('12345',{...point,parts:[{...part,code:'12345'}]}).text,/No comprar/);assert.match(mountAdvice('12345',{...point,parts:[]}).text,/original.*materiales adicionales/);
+ const book=mountWorkbook([config]);assert.equal(new DataView(book.buffer).getUint32(0,true),0x04034b50);const zip=new TextDecoder().decode(book);for(const name of ['Códigos exhibidos','Productos para montaje','Materiales adicionales','Pedido consolidado','sheet4.xml'])assert.ok(zip.includes(name));
 });
 
 await check('delete requires exact name and revision, retaining images',async()=>{assert.equal((await request('/'+saved.id,'DELETE',{revision:saved.revision,confirm_name:'Other'})).status,400);assert.equal((await request('/'+saved.id,'DELETE',{revision:saved.revision,confirm_name:data.name})).status,200);assert.ok(files.has(root+'/imagenes/'+asset));assert.equal((await request('/'+saved.id)).status,404);});
