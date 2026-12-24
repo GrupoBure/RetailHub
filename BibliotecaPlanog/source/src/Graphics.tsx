@@ -157,7 +157,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   const notes=draft[5]+(pairing?'\n[retailhub:reverso='+pairing+']':'');
   if(notes.length>1000)throw Error('Acorta las indicaciones de impresión para guardar el reverso.');
   const {spec,editedAt}=await api('graphics/spec',{method:'PATCH',body:JSON.stringify({id:selected.id,name:draft[0],material:draft[1],width:Number(draft[2]),height:Number(draft[3]),quantity:draft[4]?Number(draft[4]):0,notes})});
-  if(!isAdmin&&(spec?.[4]??0)<=0){setItems(list=>list.filter(x=>x.id!==selected.id));setSelected(null);dialog.current?.close();setDraft(null);await refreshGraphics();}else{setItems(list=>list.map(x=>x.id===selected.id?{...x,spec,editedAt}:x));setSelected(x=>x?.id===selected.id?{...x,spec,editedAt}:x);setDraft(null);}
+  if(!isAdmin&&(spec?.[4]??0)<=0){setItems(list=>list.filter(x=>x.id!==selected.id));setSelected(null);dialog.current?.close();setDraft(null);await refreshGraphics();}else{setItems(list=>list.map(x=>x.id===selected.id?{...x,spec,editedAt,...(isAdmin?{override:spec}:{})}:x));setSelected(x=>x?.id===selected.id?{...x,spec,editedAt,...(isAdmin?{override:spec}:{})}:x);setDraft(null);}
  }catch(e){setEditError((e as Error).message);}finally{setSaving(false);}}
  async function refreshGraphics(){const d=await ref.current('graphics');setItems(d.graphics.map(catalogGraphic).filter((g:Graphic)=>isAdmin||(g.spec?.[4]??0)>0));setLabels(d.labels||{});setRealFolders(d.folders||[]);setFolderDates(d.folderDates||{});return d;}
  async function createUploadFolder(){
