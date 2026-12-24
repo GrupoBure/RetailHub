@@ -698,9 +698,20 @@ async function graphicPreview(file:any,detail:boolean){
  await content('files/upload',{path:target,mode:{'.tag':'overwrite'},mute:true},bytes);
  return await dropboxDelivery(target);
 }
+const graphicPricePrefix='graphics:price:';
+function parseGraphicPrice(value:unknown){try{const p=JSON.parse(String(value));return p&&typeof p.amount==='number'&&Number.isFinite(p.amount)&&p.amount>=0&&typeof p.source==='string'?{amount:p.amount,source:p.source}:null;}catch{return null;}}
 async function graphicsRoutes(r:Request,p:string[],user:any){
  if(r.method==='GET'&&p.length===2&&p[1]==='access')return json({allowed:graphicAccess(user),manage:canManageGraphics(user)});
  if(!graphicAccess(user))throw new PortalError(403,'No tienes acceso a Gráficos.');
+ if(r.method==='PATCH'&&p.length===2&&p[1]==='price'){
+  if(user.app_metadata?.role!=='admin')throw new PortalError(403,'Solo administradores pueden modificar precios.');
+  const {id,amount}=await bodyJSON(r,2048);
+  if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id))throw new PortalError(400,'Gráfico no válido.');
+  if(amount!==null&&(typeof amount!=='number'||!Number.isFinite(amount)||amount<0||amount>1000000||Math.abs(amount*100-Math.round(amount*100))>0.000001))throw new PortalError(400,'Precio unitario no válido.');
+  const file=await dbx('files/get_metadata',{path:id});await requireVisibleGraphic(user,file);
+  const price=amount===null?null:{amount,source:'Captura manual'};
+  await setting(graphicPricePrefix+id,JSON.stringify(price));return json({unitPrice:price});
+ }
  if(r.method==='POST'&&p.length===2&&(p[1]==='preview'||p[1]==='delivery')){
   const {id,revision,detail,enabledOnly}=await bodyJSON(r,2048);
   if(typeof id!=='string'||!/^id:[A-Za-z0-9_-]+$/.test(id))throw new PortalError(404,'Gráfico no disponible.');
@@ -883,6 +894,14 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
  }
  if(r.method==='GET'&&p.length===1){
   const graphics=[],folders:string[]=[];
+  const prices=new Map<string,{amount:number;source:string}|null>();
+  if(user.app_metadata?.role==='admin'){
+   for(let offset=0;;offset+=500){
+    const priceRows=await supa('/rest/v1/rh_settings?select=key,value&key=like.graphics%3Aprice%3A*&order=key.asc&limit=500&offset='+offset);
+    for(const row of priceRows)prices.set(row.key.slice(graphicPricePrefix.length),parseGraphicPrice(row.value));
+    if(priceRows.length<500)break;
+   }
+  }
   const history=new Map<string,any>(),folderDates:Record<string,string>=Object.create(null);
   for(let offset=0;;offset+=500){
    const rows=await supa('/rest/v1/rh_graphic_metadata?select=key,uploaded_at,edited_at,downloads&order=key.asc&limit=500&offset='+offset);
@@ -902,7 +921,7 @@ async function graphicsRoutes(r:Request,p:string[],user:any){
     if(!graphicVisible(user,overrides[e.id]))continue;
     const stamp=history.get(e.id);
     const downloads=history.get(graphicDownloadKey(e.id,e.rev))?.downloads??0;
-    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,...(user.app_metadata?.role==='admin'?{override:overrides[e.id]??null}:{}),group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
+    graphics.push({id:e.id,name:e.name,folder,size:e.size,revision:e.rev,spec,...(user.app_metadata?.role==='admin'?{override:overrides[e.id]??null,unitPrice:prices.get(e.id)??null}:{}),group:assignments[e.id]??folder,uploadedAt:stamp?.uploaded_at,editedAt:stamp?.edited_at,modifiedAt:e.server_modified,downloads});
    }
    if(!l.has_more)break;
    l=await dbx('files/list_folder/continue',{cursor:l.cursor});

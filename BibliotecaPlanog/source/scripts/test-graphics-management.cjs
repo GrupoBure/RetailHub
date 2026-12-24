@@ -86,6 +86,15 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  const {enabledGraphicDownloads}=helperEnv.exports;
  const selection=[{id:'active',folder:'A',spec:['','',0,0,3]},{id:'zero',folder:'A',spec:['','',0,0,0]},{id:'unset',folder:'A'},{id:'fallback',folder:'A',spec:['','',0,0,5],override:null},{id:'other',folder:'A',group:'B',spec:['','',0,0,2]}];
  assert.deepEqual(Array.from(enabledGraphicDownloads(selection),g=>g.id),['active','other']);assert.deepEqual(Array.from(enabledGraphicDownloads(selection,'A'),g=>g.id),['active']);assert.equal(enabledGraphicDownloads(selection,'C').length,0);
+ // The quoted unit price is returned only to administrators, never readers or delegated managers.
+ const oldSupa=mocks.supa,oldSetting=mocks.setting;let savedPrice;
+ mocks.supa=async p=>p.includes('key=like.graphics')?[{key:'graphics:price:'+meta.id,value:JSON.stringify({amount:18,source:'Cotización'})}]:[];
+ mocks.setting=async(k,v)=>{if(v!==undefined&&k==='graphics:price:'+meta.id){savedPrice=JSON.parse(v);return v;}return oldSetting(k,v);};a.configureGraphicsTest(mocks);
+ for(const user of [reader,manager]){response=await route('graphics','GET',{},user);assert.equal((await response.json()).graphics[0].unitPrice,undefined);await assert.rejects(()=>route('graphics/price','PATCH',{id:meta.id,amount:18},user),e=>e.status===403);}
+ response=await route('graphics','GET',{},admin);assert.equal((await response.json()).graphics.find(x=>x.id===meta.id).unitPrice.amount,18);
+ await assert.rejects(()=>route('graphics/price','PATCH',{id:meta.id,amount:-1},admin),e=>e.status===400);
+ response=await route('graphics/price','PATCH',{id:meta.id,amount:18.5},admin);assert.equal((await response.json()).unitPrice.amount,18.5);assert.equal(savedPrice.amount,18.5);
+ mocks.supa=oldSupa;mocks.setting=oldSetting;a.configureGraphicsTest(mocks);
  const importEnv={exports:{}};vm.createContext(importEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-import.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,importEnv);
  const {parseGraphicRows,prepareGraphicImport}=importEnv.exports;
  const sample=[{id:'id:a',name:'Ficha 12345.jpg',folder:'FT',revision:'r1',spec:['Old','PVC',20,10,7,'Old note'],override:['Old','PVC',20,10,7,'Old note']},{id:'id:b',name:'123456.jpg',folder:'FT',revision:'r1'}];
