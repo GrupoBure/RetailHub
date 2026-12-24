@@ -13,7 +13,7 @@ for(const zone of [{x:-.1,y:0,w:.2,h:.2},{x:.9,y:0,w:.2,h:.2},{x:0,y:0,w:NaN,h:.
 for(const source of ['javascript:alert(1)','https://truper.com.evil.test/x','http://www.truper.com/x','https://user@www.truper.com/x'])assert.throws(()=>m.validateExhibit({...data,products:[{...data.products[0],source}]}));
 assert.throws(()=>m.validateExhibit({...data,products:[...data.products,...data.products]}));assert.throws(()=>m.validateExhibit({...data,photo:'../../photo.svg'}));assert.throws(()=>m.validateExhibit({...data,published:true,photo:''}));
 assert.deepEqual(m.zoneFromDrag({x:.5,y:.6},{x:.1,y:.2}),{x:.1,y:.2,w:.4,h:.39999999999999997});assert.equal(m.zoneFromDrag({x:0,y:0},{x:.001,y:.001}),null);
-let role='admin',grants=[],accessoryMeta={},enabled=true,active=true,handler,version=0;const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo']),root='/Retail Hub/Portal/Demo/exhibidores';
+let role='admin',grants=[],accessoryMeta={},enabled=true,active=true,handler,version=0;const sid2='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',settings=new Map();const files=new Map(),folders=new Set(['/Retail Hub/Portal/Demo','/Retail Hub/Portal/Demo2']),root='/Retail Hub/Portal/Demo/exhibidores';
 const meta=(path,bytes)=>({'.tag':'file',name:path.split('/').at(-1),path_lower:path.toLowerCase(),path_display:path,id:path,rev:'rev'+(++version),size:bytes.length,server_modified:'2026-11-01T00:00:00Z'});
 const reply=(d,status=200)=>new Response(JSON.stringify(d),{status});
 globalThis.Deno={env:{get:k=>({SUPABASE_URL:'https://demo.supabase.co',SUPABASE_ANON_KEY:'anon',SUPABASE_SERVICE_ROLE_KEY:'service',DROPBOX_APP_KEY:'key',DROPBOX_APP_SECRET:'secret',DROPBOX_REFRESH_TOKEN:'refresh'})[k]},serve:fn=>handler=fn};
@@ -21,7 +21,8 @@ const server=read('./retailhub-api.ts');assert.ok(server.includes(model.trim()))
 globalThis.fetch=async(url,init={})=>{
  const u=new URL(url),b=typeof init.body==='string'?JSON.parse(init.body):null;
  if(u.pathname==='/auth/v1/user')return reply({id:uid,app_metadata:{rh_portal:true,role,disabled:!enabled,store_ids:[sid],exhibit_store_ids:grants,...accessoryMeta}});
- if(u.pathname==='/rest/v1/rh_stores')return reply(active?[{id:sid,name:'Demo',enabled:true,dropbox_id:'/Retail Hub/Portal/Demo'}]:[]);
+ if(u.pathname==='/rest/v1/rh_settings'){const key=u.searchParams.get('key')||'';if(init.method==='POST'){settings.set(b.key,b.value);return reply(null,201);}if(key.startsWith('eq.'))return reply(settings.has(key.slice(3))?[{value:settings.get(key.slice(3))}]:[]);return reply([...settings].filter(([key])=>key.startsWith('exhibit:assignment:')).map(([key,value])=>({key,value})));} 
+ if(u.pathname==='/rest/v1/rh_stores'){const id=u.searchParams.get('id')||'';return reply(active?[{id:sid,name:'Demo',enabled:true,dropbox_id:'/Retail Hub/Portal/Demo'},{id:sid2,name:'Demo2',enabled:true,dropbox_id:'/Retail Hub/Portal/Demo2'}].filter(s=>id.includes(s.id)||!id):[]);}
  if(u.hostname==='www.truper.com')return new Response('<span>Código: <strong>12345</strong></span><span>Clave: <strong>TEST</strong></span><h1>Artículo exacto</h1><table id="espec"><tr><td>Alto</td><td>3 cm</td></tr></table>',{headers:{'Content-Type':'text/html'}});
  if(u.pathname==='/oauth2/token')return reply({access_token:'dropbox',expires_in:3600});
  if(u.hostname==='api.dropboxapi.com'){
@@ -38,7 +39,7 @@ globalThis.fetch=async(url,init={})=>{
  }
  throw Error('Unexpected route '+u.pathname);
 };
-const request=(path,method='GET',body)=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors'+path+(path.includes('?')?'&':'?')+'store='+sid,{method,headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}));
+const request=(path,method='GET',body,selectedStore=sid)=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors'+path+(path.includes('?')?'&':'?')+'store='+selectedStore,{method,headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)}));
 const image=new Uint8Array([137,80,78,71,13,10,26,10]);files.set(root+'/imagenes/'+asset,{bytes:image,meta:meta(root+'/imagenes/'+asset,image)});
 let checks=0;async function check(name,fn){await fn();checks++;console.log('PASS '+name);}
 await check('incomplete drafts save, reopen and update without codes; publishing still requires completion',async()=>{const incomplete={...data,published:false,products:[{...data.products[0],code:'',description:'',specs:[{label:'',value:''}]}]};const created=await request('','POST',{data:incomplete});assert.equal(created.status,201);let rec=(await created.json()).record;const reopened=await (await request('/'+rec.id)).json();assert.equal(reopened.record.data.products[0].code,'');assert.equal(reopened.record.data.products.length,1);role='reader';grants=[sid];assert.equal((await request('/'+rec.id)).status,404);role='admin';const update=await request('/'+rec.id,'PATCH',{revision:rec.revision,data:{...incomplete,notes:'Terminar mañana'}});assert.equal(update.status,200);rec=(await update.json()).record;assert.equal(rec.data.notes,'Terminar mañana');assert.throws(()=>m.validateExhibit({...incomplete,published:true}),/código/);assert.equal((await request('/'+rec.id,'DELETE',{revision:rec.revision,confirm_name:data.name})).status,200);grants=[];});
@@ -76,6 +77,37 @@ await check('dimension media relay is authorized, restricted and bounded',async(
 await check('only actual raster images upload; SVG and oversized/invalid formats are rejected',async()=>{assert.equal((await request('/assets','POST',{dataUrl:'data:image/svg+xml;base64,PHN2Zz4='})).status,400);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,SGVsbG8='})).status,400);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,'+Buffer.from(image).toString('base64')})).status,201);});
 await check('10 MB images upload and read back; one byte above the limit is rejected',async()=>{const payload=Buffer.alloc(10000000);payload.set(image);const dataUrl='data:image/png;base64,'+payload.toString('base64');const upload=await request('/assets','POST',{dataUrl});assert.equal(upload.status,201);const {asset:large} = await upload.json();assert.equal(files.get(root+'/imagenes/'+large).bytes.length,10000000);const changed=await request('/'+saved.id,'PATCH',{revision:saved.revision,data:{...saved.data,photo:large}});assert.equal(changed.status,200);globalThis.saved=(await changed.json()).record;const download=await request('/'+saved.id+'/assets/'+large);assert.equal(download.status,200);assert.equal((await download.json()).dataUrl,dataUrl);const over=Buffer.alloc(10000001);over.set(image);assert.equal((await request('/assets','POST',{dataUrl:'data:image/png;base64,'+over.toString('base64')})).status,413);});
 await check('binary uploads preserve original bytes, enforce 10 MB and stay admin-only',async()=>{const raw=new Uint8Array(10000000);raw.set(image);const init=w.exhibitImageRequest('',true,new Blob([raw],{type:'image/png'}));assert.ok(init.body instanceof Blob);assert.equal(init.headers['Content-Type'],'image/png');const req=()=>new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid,{...init,headers:{...init.headers,authorization:'Bearer test',origin:'https://retailhub.mx'}});role='reader';assert.equal((await handler(req())).status,403);role='admin';const r=await handler(req());assert.equal(r.status,201);const uploaded=(await r.json()).asset;assert.deepEqual(files.get(root+'/imagenes/'+uploaded).bytes,raw);const tooLarge=new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid,{method:'POST',headers:{'Content-Type':'image/png',authorization:'Bearer test',origin:'https://retailhub.mx'},body:new Uint8Array(10000001)});assert.equal((await handler(tooLarge)).status,413);const base64='data:image/png;base64,'+Buffer.from(image).toString('base64'),binaryInit=w.exhibitImageRequest(base64,true);assert.deepEqual(new Uint8Array(await binaryInit.body.arrayBuffer()),image);assert.equal(typeof w.exhibitImageRequest(base64,false).body,'string');});
+
+await check('mount permissions, verified codes, revisions and confidentiality',async()=>{
+ role='reader';grants=[sid];accessoryMeta={};const path='/'+saved.id+'/mount',order='/'+saved.id+'/mount-order';
+ assert.equal((await request(path)).status,403);assert.equal((await request(order)).status,403);
+ accessoryMeta={exhibit_mount_view:true};assert.equal((await request(path)).status,200);assert.equal((await request(path,'PATCH',{})).status,403);assert.equal((await request(order)).status,403);
+ accessoryMeta={exhibit_mount_edit:true};const q=await request('/mount-lookup','POST',{code:'12345'});assert.equal(q.status,200,await q.clone().text());const part=await q.json();
+ const p={code:saved.data.products[0].code,parts:[{...part,quantity:2}],extras:[{...part,quantity:1}],notes:'Prueba'};
+ const body={revision:null,exhibitRevision:saved.revision,pointId:saved.data.products[0].id,point:p};
+ assert.equal((await request(path,'PATCH',{...body,point:{...p,parts:[{code:'99999',quantity:1}],extras:[]}})).status,400);
+ const res=await request(path,'PATCH',body);assert.equal(res.status,200,await res.clone().text());const stored=await res.json();assert.equal(stored.points[body.pointId].parts[0].quantity,2);assert.equal(stored.points[body.pointId].parts[0].proof,undefined);assert.equal((await request(path,'PATCH',body)).status,409);
+ accessoryMeta={exhibit_mount_export:true};assert.equal((await request(path)).status,403);assert.equal((await request(order)).status,200);
+ const regular=await (await request('/'+saved.id)).json();assert.equal(regular.points,undefined);assert.equal(regular.record.data.products[0].code,'12345');
+ role='admin';accessoryMeta={};
+});
+await check('one exhibit can appear in two stores without duplication or disclosure to unassigned readers',async()=>{
+ const path='/'+saved.id, count=files.size;const res=await request(path+'/assignments','PATCH',{stores:[sid,sid2],expected:[sid]});assert.equal(res.status,200,await res.clone().text());
+ const target=await (await request('','GET',undefined,sid2)).json();assert.deepEqual(target.exhibitors.map(x=>x.id),[saved.id]);assert.equal(files.size,count);assert.equal((await request(path,'GET',undefined,sid2)).status,200);
+ role='reader';grants=[sid];assert.equal((await request(path,'GET',undefined,sid2)).status,404);grants=[sid2];assert.equal((await request(path,'GET',undefined,sid2)).status,200);
+ accessoryMeta={exhibit_mount_edit:true};assert.equal((await request(path+'/mount','PATCH',{},sid2)).status,403);
+ role='admin';grants=[];accessoryMeta={};assert.equal((await request(path+'/assignments','PATCH',{stores:[sid],expected:[sid,sid2]})).status,200);assert.equal((await request(path,'GET',undefined,sid2)).status,404);
+});
+await check('purchase workbook excludes replaced code, adds extras and consolidates repeats',async()=>{
+ const act=uri(read('../source/src/activity-model.ts'));const {mountTables,mountWorkbook}=await import(uri(read('../source/src/exhibit-mount-excel.ts').replace("'./activity-model'",JSON.stringify(act))));
+ const part={code:'45782',description:'Cabeza',quantity:2,source:'',imageURL:''},extra={...part,quantity:1};
+ const point={code:'12345',parts:[part],extras:[extra],notes:'Montar'};
+ const config={data,points:{[uid]:point}};
+ const t=mountTables([config,{data,points:{}}]);assert.deepEqual(t.consolidated.slice(1).map(r=>[r[0],r[4]]),[['12345','1'],['45782','3']]);assert.equal(t.exhibited.length,3);assert.equal(t.actual.length,3);assert.equal(t.extras.length,2);
+ assert.throws(()=>mountTables([{data,points:{[uid]:{...point,code:'99999'}}}]),/cambió/);
+ const book=mountWorkbook([config]);assert.equal(new DataView(book.buffer).getUint32(0,true),0x04034b50);const zip=new TextDecoder().decode(book);for(const name of ['Productos exhibidos','Montaje real','Complementos','Pedido consolidado','sheet4.xml'])assert.ok(zip.includes(name));
+});
+
 await check('delete requires exact name and revision, retaining images',async()=>{assert.equal((await request('/'+saved.id,'DELETE',{revision:saved.revision,confirm_name:'Other'})).status,400);assert.equal((await request('/'+saved.id,'DELETE',{revision:saved.revision,confirm_name:data.name})).status,200);assert.ok(files.has(root+'/imagenes/'+asset));assert.equal((await request('/'+saved.id)).status,404);});
 console.log('Exhibitor model and '+checks+' API scenarios passed with mocked Dropbox/Auth.');
 const accessory=(path,method='GET',body,type='application/json')=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/accessories/'+path,{method,headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':type},body:body===undefined?undefined:type==='application/json'?JSON.stringify(body):body}));

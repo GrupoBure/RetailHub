@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'graphics-import-strict-1';
+const API_BUILD = 'exhibit-mount-v1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -72,7 +72,7 @@ export async function requireUser(r:Request,admin=false){
  const t=bearer(r);if(!t)throw new PortalError(401,'Inicia sesión para continuar.');
  return membership(await supa('/auth/v1/user',{},t),admin);
 }
-export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':u.app_metadata?.role==='viewer'?'viewer':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),accessories_view_all:accessoryPermission(u,'view'),accessories_create:accessoryPermission(u,'create'),accessories_edit:accessoryPermission(u,'edit'),accessories_delete:accessoryPermission(u,'delete'),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true),mounting_worker_store_ids:mountGrant(u,false),mounting_supervisor_store_ids:mountGrant(u,true)});
+export const safeUser=(u:any)=>({id:u.id,name:u.user_metadata?.name||u.email?.split('@')[0],username:u.email?.split('@')[0],role:u.app_metadata?.role==='admin'?'admin':u.app_metadata?.role==='viewer'?'viewer':'reader',enabled:!u.app_metadata?.disabled,graphics_access:graphicAccess(u),graphics_manage:canManageGraphics(u),accessories_view_all:accessoryPermission(u,'view'),accessories_create:accessoryPermission(u,'create'),accessories_edit:accessoryPermission(u,'edit'),accessories_delete:accessoryPermission(u,'delete'),last_sign_in_at:u.last_sign_in_at,store_ids:storeIds(u),exhibit_store_ids:exhibitStoreIds(u),exhibit_edit_store_ids:exhibitEditStoreIds(u),exhibit_mount_view:exhibitMountPermission(u,'view'),exhibit_mount_edit:exhibitMountPermission(u,'edit'),exhibit_mount_export:exhibitMountPermission(u,'export'),quote_view_store_ids:quoteStoreIds(u),quote_approve_store_ids:quoteStoreIds(u,true),mounting_worker_store_ids:mountGrant(u,false),mounting_supervisor_store_ids:mountGrant(u,true)});
 export function username(v:unknown){if(typeof v!=='string'||!/^[a-z0-9][a-z0-9._-]{2,39}$/.test(v.toLowerCase()))throw new PortalError(400,'Usa de 3 a 40 letras sin acentos, números, puntos o guiones para el usuario.');return v.toLowerCase();}
 const email=(v:unknown)=>username(v)+'@usuarios.retailhub.invalid';
 export {email};
@@ -1188,21 +1188,83 @@ async function accessoryRoutes(r:Request,p:string[],user:any){
  return json({dataUrl:'data:'+mime+';base64,'+btoa(binary)});
 }
 
+
+type ExhibitAssignment={home:string;stores:string[]};
+const exhibitAssignmentKey=(id:string)=>'exhibit:assignment:'+id;
+function exhibitMountPermission(u:any,kind:'view'|'edit'|'export'){return u.app_metadata?.role==='admin'||!portalViewer(u)&&(u.app_metadata?.['exhibit_mount_'+kind]===true||(kind==='view'&&u.app_metadata?.exhibit_mount_edit===true));}
+async function exhibitAssignments(){
+ const result=new Map<string,ExhibitAssignment>();
+ for(let offset=0;;offset+=500){
+  const rows=await supa('/rest/v1/rh_settings?select=key,value&key=like.exhibit%3Aassignment%3A*&order=key.asc&limit=500&offset='+offset);
+  for(const row of rows){const id=row.key.slice('exhibit:assignment:'.length),v=JSON.parse(row.value);if(uuid(id)&&uuid(v.home)&&Array.isArray(v.stores)&&v.stores.every(uuid))result.set(id,v);}
+  if(rows.length<500)break;
+ }
+ return result;
+}
+async function exhibitAssignment(id:string,home:string):Promise<ExhibitAssignment>{
+ const raw=await setting(exhibitAssignmentKey(id));return raw?JSON.parse(raw):{home,stores:[home]};
+}
+async function exhibitAssignedRoot(assignment:ExhibitAssignment,store:any){
+ if(!assignment.stores.includes(store.id))throw new PortalError(404,'Exhibidor no asignado a esta tienda.');
+ if(assignment.home===store.id)return exhibitRoot(store);
+ const rows=await supa('/rest/v1/rh_stores?id=eq.'+assignment.home+'&select=id,name,dropbox_id,path_lower,enabled');
+ if(!rows[0])throw new PortalError(404,'No existe la tienda de origen del exhibidor.');
+ return exhibitRoot(rows[0]);
+}
+type MountPart={code:string;description:string;quantity:number;source:string;imageURL:string};
+type ExhibitPointMount={code:string;parts:MountPart[];extras:MountPart[];notes:string};
+async function readExhibitMount(root:string,id:string){
+ const path=root+'/registros/'+id+'.mount.json';
+ try{const f=await dbx('files/get_metadata',{path});if(f['.tag']!=='file'||f.size>800000)throw new PortalError(409,'Archivo de montaje no válido.');
+ const data=JSON.parse(new TextDecoder().decode(await bounded(await content('files/download',{path:f.id}),800000)));
+ return {revision:f.rev,points:data.points||{}};}
+ catch(e){if(e instanceof DropboxNotFound)return {revision:null,points:{}};throw e;}
+}
+async function validateMountPoint(v:any,old:ExhibitPointMount|undefined,code:string,user:any){
+ if(!v||v.code!==code||typeof v.notes!=='string'||v.notes.length>2000||!Array.isArray(v.parts)||!Array.isArray(v.extras)||v.parts.length>30||v.extras.length>30)throw new PortalError(400,'Revisa los componentes y complementos del punto.');
+ const read=async(rows:any[])=>{
+  const result:MountPart[]=[];
+  for(const row of rows){if(!row||typeof row.code!=='string'||!/^\d{4,8}$/.test(row.code)||!Number.isSafeInteger(row.quantity)||row.quantity<1||row.quantity>10000)throw new PortalError(400,'Cada material necesita un código Truper y una cantidad entera de empaques de 1 a 10,000.');
+   const prior=[...(old?.parts||[]),...(old?.extras||[])].find(p=>p.code===row.code);
+   let details=prior;
+   if(row.proof){const t=await unseal('exhibit-mount-code',row.proof);if(t.uid!==user.id||t.code!==row.code)throw new PortalError(400,'La ficha no corresponde al código.');details=t;}
+   if(!details)throw new PortalError(400,'Consulta y confirma en Truper el código '+row.code+' antes de guardar.');
+   result.push({code:row.code,description:details!.description,source:details!.source,imageURL:details!.imageURL,quantity:row.quantity});
+  }return result;
+ };
+ return {code,parts:await read(v.parts),extras:await read(v.extras),notes:v.notes.trim()};
+}
+
 async function exhibitRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
  const store=await requireStore(query.get('store'),user,'exhibitors'),admin=user.app_metadata.role==='admin';
  const canEdit=admin||!portalViewer(user)&&exhibitEditStoreIds(user).includes(store.id);
  if(p.length===2&&p[1]==='truper'&&method==='POST'){if(!canEdit&&!portalViewer(user))membership(user,true);const b=await bodyJSON(r);if(typeof b.code!=='string'||(b.source!==undefined&&typeof b.source!=='string')||String(b.source||'').length>1500)throw new PortalError(400,'Revisa el código y la ficha oficial.');try{return json(await fetchTruperProduct(b.code.trim(),b.source?.trim()||''));}catch(e){throw new PortalError(422,(e as Error).name==='TimeoutError'?'Truper tardó demasiado en responder. Intenta de nuevo más tarde.':(e as Error).message);}}
- const root=await exhibitRoot(store);
+ let root=await exhibitRoot(store);
+ const assignment=uuid(p[1])?await exhibitAssignment(p[1],store.id):query.has('exhibit')&&uuid(query.get('exhibit'))?await exhibitAssignment(query.get('exhibit')!,store.id):null;
+ if(assignment){if(!assignment.stores.includes(store.id))throw new PortalError(404,'Exhibidor no asignado a esta tienda.');if(assignment.home!==store.id)root=await exhibitAssignedRoot(assignment,store);if(query.has('exhibit'))await exhibitRead(root,query.get('exhibit')!);}
+ const sharedEdit=canEdit&&(!assignment||admin||assignment.stores.every(s=>exhibitEditStoreIds(user).includes(s)));
+ if(p.length===2&&p[1]==='mount-lookup'&&method==='POST'){
+  if(!exhibitMountPermission(user,'edit'))throw new PortalError(403,'No tienes permiso para editar montaje.');
+  const b=await bodyJSON(r);if(typeof b.code!=='string'||!/^\d{4,8}$/.test(b.code))throw new PortalError(400,'Escribe un código Truper.');
+  let f:TruperCatalogResult;try{f=await fetchTruperProduct(b.code,'',true) as TruperCatalogResult;}catch(e){throw new PortalError(422,(e as Error).message);}if(f.product.code!==b.code||!f.product.description)throw new PortalError(422,'No se encontró una ficha válida de ese código.');
+  const details={code:b.code,description:f.product.description,source:f.product.source,imageURL:f.imageURL||''};
+  return json({...details,product:f.product,warnings:f.warnings,proof:await seal('exhibit-mount-code',{...details,uid:user.id,expires:Date.now()+86400000})});
+ }
  if(p.length===1&&method==='GET'){
   let listing:any;const cursor=query.get('cursor');
-  try{if(cursor){const t=await unseal('exhibit-list',cursor);if(t.uid!==user.id||t.store!==store.id||t.expires<Date.now())throw new PortalError(400,'Actualiza la lista de exhibidores.');listing=await dbx('files/list_folder/continue',{cursor:t.cursor});}else listing=await dbx('files/list_folder',{path:root+'/registros',limit:100,recursive:false});}catch(e){if(e instanceof DropboxNotFound)return json({exhibitors:[],next:null});throw e;}
+  const links=await exhibitAssignments();
+  try{if(cursor){const t=await unseal('exhibit-list',cursor);if(t.uid!==user.id||t.store!==store.id||t.expires<Date.now())throw new PortalError(400,'Actualiza la lista de exhibidores.');listing=await dbx('files/list_folder/continue',{cursor:t.cursor});}else listing=await dbx('files/list_folder',{path:root+'/registros',limit:100,recursive:false});}catch(e){if(e instanceof DropboxNotFound)listing={entries:[],has_more:false};else throw e;}
   const items=[];const entries=listing.entries.filter((f:any)=>f['.tag']==='file'&&uuid(String(f.name).replace(/\.json$/,'')));
-  for(let i=0;i<entries.length;i+=6){const group=await Promise.all(entries.slice(i,i+6).map(async(f:any)=>{const rec=await exhibitRead(root,String(f.name).replace(/\.json$/,''),cursor?undefined:f);return admin||rec.data.published?{id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo}:null;}));items.push(...group.filter(Boolean));}
+  for(let i=0;i<entries.length;i+=6){const group=await Promise.all(entries.slice(i,i+6).map(async(f:any)=>{const rec=await exhibitRead(root,String(f.name).replace(/\.json$/,''),cursor?undefined:f);const link=links.get(rec.id);if(link&&!link.stores.includes(store.id))return null;return admin||rec.data.published?{id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo}:null;}));items.push(...group.filter(Boolean));}
+  if(!cursor){for(const [id,link] of links){if(link.home===store.id||!link.stores.includes(store.id))continue;
+   try{const other=await exhibitAssignedRoot(link,store),rec=await exhibitRead(other,id);if(admin||rec.data.published)items.push({id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo});}
+   catch(e){if(!(e instanceof PortalError)||e.status!==404)throw e;}
+  }}
   return json({exhibitors:items,next:listing.has_more?await seal('exhibit-list',{uid:user.id,store:store.id,cursor:listing.cursor,expires:Date.now()+900000}):null});
  }
  if(p.length===2&&p[1]==='assets'&&method==='POST'){
-  if(!canEdit)membership(user,true);let mime:string,bytes:Uint8Array;const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  if(!sharedEdit)membership(user,true);let mime:string,bytes:Uint8Array;const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
   try{if(/^image\/(jpeg|png|webp)$/.test(type)){mime=type;bytes=await bounded(r,EXHIBIT_IMAGE_LIMIT);}else if(type==='application/json'||!type){const b=await bodyJSON(r,14000000);({mime,bytes}=decodeExhibitImage(b.dataUrl));}else throw new ExhibitImageError('Selecciona una imagen JPG, PNG o WebP.',415);checkExhibitImage(mime,bytes);}catch(e){if(e instanceof ExhibitImageError)throw new PortalError(e.status,e.message);throw e;}
   await ensureExhibitFolders(root);const name=crypto.randomUUID()+'.'+(mime==='image/jpeg'?'jpg':mime==='image/png'?'png':'webp');await exhibitWrite(root+'/imagenes/'+name,bytes);return json({asset:name},201);
  }
@@ -1212,7 +1274,31 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
   const id=crypto.randomUUID(),meta=await exhibitWrite(root+'/registros/'+id+'.json',new TextEncoder().encode(JSON.stringify({data})));return json({record:{id,revision:meta.rev,updatedAt:meta.server_modified,data}},201);
  }
  const rec=await exhibitRead(root,p[1]);if(!admin&&!rec.data.published)throw new PortalError(404,'Exhibidor no disponible.');
- if(p.length===2&&method==='GET')return json({record:rec});
+ if(p.length===2&&method==='GET')return json({record:rec,canEdit:sharedEdit,...(admin?{assignedStores:assignment?.stores||[store.id]}:{})});
+ if(p.length===3&&p[2]==='assignments'&&method==='PATCH'){
+  membership(user,true);const b=await bodyJSON(r),stores=await validateStoreIds(b.stores);if(!stores.length)throw new PortalError(400,'Selecciona al menos una tienda.');
+  const previous=assignment||{home:store.id,stores:[store.id]};
+  if(JSON.stringify(previous.stores)!==JSON.stringify(b.expected))throw new PortalError(409,'Las tiendas asignadas cambiaron. Vuelve a abrir el exhibidor.');
+  await setting(exhibitAssignmentKey(rec.id),JSON.stringify({home:previous.home,stores}));return json({stores});
+ }
+ if(p.length===3&&(p[2]==='mount'||p[2]==='mount-order')){
+  const exporting=p[2]==='mount-order';
+  if(!exhibitMountPermission(user,exporting?'export':method==='PATCH'?'edit':'view'))throw new PortalError(403,'No tienes el permiso de montaje requerido.');
+  const saved=await readExhibitMount(root,rec.id);
+  if(method==='GET'){
+   if(exporting)return json({data:rec.data,points:saved.points});
+   return json({...saved,canEdit:exhibitMountPermission(user,'edit')&&(admin||!assignment||assignment.stores.every(s=>exhibitStoreIds(user).includes(s)))});
+  }
+  if(method==='PATCH'&&!exporting){
+   if(!admin&&assignment&&!assignment.stores.every(s=>exhibitStoreIds(user).includes(s)))throw new PortalError(403,'Para modificar un montaje compartido necesitas acceso a todas sus tiendas.');
+   const b=await bodyJSON(r,800000);if(b.revision!==saved.revision||b.exhibitRevision!==rec.revision)throw new PortalError(409,'El montaje o exhibidor cambió. Vuelve a abrir el punto.');
+   const product=rec.data.products.find(p=>p.id===b.pointId);if(!product)throw new PortalError(404,'El punto ya no existe.');
+   const value=await validateMountPoint(b.point,saved.points[b.pointId],product.code,user);
+   const points={...saved.points,[b.pointId]:value};for(const key of Object.keys(points))if(!rec.data.products.some(p=>p.id===key))delete points[key];
+   const bytes=new TextEncoder().encode(JSON.stringify({points}));if(bytes.length>800000)throw new PortalError(400,'El montaje excede el tamaño permitido.');
+   const meta=await exhibitWrite(root+'/registros/'+rec.id+'.mount.json',bytes,saved.revision||undefined);return json({revision:meta.rev,points});
+  }
+ }
  if(p.length===4&&p[2]==='assets'&&method==='GET'){
   if(!exhibitAssetName(p[3])||!exhibitAssets(rec.data).includes(p[3]))throw new PortalError(404,'Imagen no disponible.');
   const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+p[3]});if(f['.tag']!=='file'||f.size>10000000||String(f.path_lower)!==(root+'/imagenes/'+p[3]).toLowerCase())throw new PortalError(404,'Imagen no disponible.');
@@ -1220,7 +1306,7 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
  const bytes=await bounded(await content('files/download',{path:f.id}),10000000);const mime=p[3].endsWith('.jpg')?'image/jpeg':p[3].endsWith('.png')?'image/png':'image/webp';return json({dataUrl:rasterDataURL(bytes,mime)});
  }
  if(p.length===2&&(method==='PATCH'||method==='DELETE')){
-  if(method==='DELETE'||!canEdit)membership(user,true);const b=await bodyJSON(r,800000);if(b.revision!==rec.revision)throw new PortalError(409,'El exhibidor cambió. Vuelve a abrirlo antes de guardar.');
+  if(method==='DELETE'||!sharedEdit)membership(user,true);const b=await bodyJSON(r,800000);if(b.revision!==rec.revision)throw new PortalError(409,'El exhibidor cambió. Vuelve a abrirlo antes de guardar.');
   if(method==='DELETE'){if(b.confirm_name!==rec.data.name)throw new PortalError(400,'Confirma el nombre del exhibidor.');await dbx('files/delete_v2',{path:root+'/registros/'+rec.id+'.json',parent_rev:rec.revision});return json({ok:true});}
   const data=validateExhibit(b.data);if(!admin&&data.published!==rec.data.published)throw new PortalError(403,'Solo un administrador puede cambiar la visibilidad.');for(const asset of exhibitAssets(data)){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file')throw new PortalError(400,'Falta una imagen del exhibidor.');}
   const meta=await exhibitWrite(root+'/registros/'+rec.id+'.json',new TextEncoder().encode(JSON.stringify({data})),rec.revision);return json({record:{id:rec.id,revision:meta.rev,updatedAt:meta.server_modified,data}});
@@ -1420,7 +1506,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,exhibitMount:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1743,7 +1829,7 @@ async function handleRequest(r:Request){
  await requireUser(r,true);
  const b:any=await bodyJSON(r);const viewerRole=b.role==='viewer';const assignedStores=viewerRole?[]:await validateStoreIds(b.store_ids??[]);const quotePermissions=viewerRole?{quote_view_store_ids:[],quote_approve_store_ids:[]}:await validateQuotePermissions(b);if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'La contraseña debe tener entre 12 y 256 caracteres.');
  const accessoryPermissions={accessories_view_all:b.accessories_view_all===true||b.accessories_create===true||b.accessories_edit===true||b.accessories_delete===true,accessories_create:b.accessories_create===true,accessories_edit:b.accessories_edit===true,accessories_delete:b.accessories_delete===true};
- const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':viewerRole?'viewer':'reader',disabled:false,graphics_access:viewerRole?false:b.graphics_access===true||b.graphics_manage===true,graphics_manage:viewerRole?false:b.graphics_manage===true,...(viewerRole?{accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false}:accessoryPermissions),...quotePermissions,mounting_worker_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_worker_store_ids??[]),mounting_supervisor_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_supervisor_store_ids??[]),exhibit_store_ids:viewerRole?[]:await validateStoreIds(b.exhibit_store_ids??[]),exhibit_edit_store_ids:[],store_ids:assignedStores}})});
+ const u=await supa('/auth/v1/admin/users',{method:'POST',body:JSON.stringify({email:email(b.username),password:b.password,email_confirm:true,user_metadata:{name:String(b.name||b.username).slice(0,100)},app_metadata:{rh_portal:true,role:b.role==='admin'?'admin':viewerRole?'viewer':'reader',disabled:false,graphics_access:viewerRole?false:b.graphics_access===true||b.graphics_manage===true,graphics_manage:viewerRole?false:b.graphics_manage===true,...(viewerRole?{accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false}:accessoryPermissions),...quotePermissions,mounting_worker_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_worker_store_ids??[]),mounting_supervisor_store_ids:viewerRole?[]:await validateStoreIds(b.mounting_supervisor_store_ids??[]),exhibit_store_ids:viewerRole?[]:await validateStoreIds(b.exhibit_store_ids??[]),exhibit_edit_store_ids:[],exhibit_mount_view:!viewerRole&&b.exhibit_mount_view===true,exhibit_mount_edit:!viewerRole&&b.exhibit_mount_edit===true,exhibit_mount_export:!viewerRole&&b.exhibit_mount_export===true,store_ids:assignedStores}})});
  return json({user:safeUser(u)},201);}
  if(p[0]==='users'&&p.length===2&&(method==='PATCH'||method==='DELETE')){
  await requireUser(r,true);
@@ -1763,6 +1849,7 @@ async function handleRequest(r:Request){
  if(b.quote_view_store_ids!==undefined||b.quote_approve_store_ids!==undefined||b.quote_approval!==undefined){changes.app_metadata={...(changes.app_metadata||target.app_metadata),...await validateQuotePermissions(b,target.app_metadata)};}
  for(const key of ['mounting_worker_store_ids','mounting_supervisor_store_ids'])if(b[key]!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),[key]:await validateStoreIds(b[key])};
  if(b.exhibit_store_ids!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),exhibit_store_ids:await validateStoreIds(b.exhibit_store_ids)};
+ for(const key of ['exhibit_mount_view','exhibit_mount_edit','exhibit_mount_export'])if(b[key]!==undefined){if(typeof b[key]!=='boolean')throw new PortalError(400,'Permiso de montaje no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),[key]:b[key]};}
  if(b.graphics_access!==undefined){if(typeof b.graphics_access!=='boolean')throw new PortalError(400,'Permiso de Gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_access:b.graphics_access,...(!b.graphics_access?{graphics_manage:false}:{})};}
  if(b.graphics_manage!==undefined){if(typeof b.graphics_manage!=='boolean')throw new PortalError(400,'Permiso de administración de gráficos no válido.');changes.app_metadata={...(changes.app_metadata||target.app_metadata),graphics_manage:b.graphics_manage,...(b.graphics_manage?{graphics_access:true}:{})};}
  if(['accessories_view_all','accessories_create','accessories_edit','accessories_delete'].some(k=>b[k]!==undefined)){
@@ -1772,7 +1859,7 @@ async function handleRequest(r:Request){
   changes.app_metadata=next;
  }
  if(typeof b.enabled==='boolean'||b.role!==undefined)changes.app_metadata={...(changes.app_metadata||target.app_metadata),...(typeof b.enabled==='boolean'?{disabled:!b.enabled}:{}),...(b.role!==undefined?{role:b.role}:{})};
- if(b.role==='viewer')changes.app_metadata={...(changes.app_metadata||target.app_metadata),role:'viewer',mounting_worker_store_ids:[],mounting_supervisor_store_ids:[],store_ids:[],quote_view_store_ids:[],quote_approve_store_ids:[],exhibit_store_ids:[],exhibit_edit_store_ids:[],graphics_access:false,graphics_manage:false,accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false};
+ if(b.role==='viewer')changes.app_metadata={...(changes.app_metadata||target.app_metadata),role:'viewer',mounting_worker_store_ids:[],mounting_supervisor_store_ids:[],store_ids:[],quote_view_store_ids:[],quote_approve_store_ids:[],exhibit_store_ids:[],exhibit_edit_store_ids:[],exhibit_mount_view:false,exhibit_mount_edit:false,exhibit_mount_export:false,graphics_access:false,graphics_manage:false,accessories_view_all:true,accessories_create:false,accessories_edit:false,accessories_delete:false};
  if(b.password!==undefined){if(typeof b.password!=='string'||b.password.length<12||b.password.length>256)throw new PortalError(400,'Usa una contraseña de entre 12 y 256 caracteres.');changes.password=b.password;}
  if(!Object.keys(changes).length)throw new PortalError(400,'No hay cambios para guardar.');
  const u=await supa('/auth/v1/admin/users/'+p[1],{method:'PUT',body:JSON.stringify(changes)});return json({user:safeUser(u)});}
