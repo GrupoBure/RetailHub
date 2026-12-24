@@ -5,7 +5,7 @@ export function mountAdvice(code:string,point?:MountPoint):MountAdvice|null{
  if(!point)return null;
  if(point.code!==code)return {kind:'stale',text:'El código exhibido cambió. Revisa los materiales antes de fabricar o comprar.',tooltip:'Montaje pendiente de revisión'};
  const real=listCodes(point.parts||[]),extras=listCodes(point.extras||[]);
- if(real)return {kind:'replacement',text:'Para montar el código exhibido '+code+' se necesitan los códigos '+real+'.',tooltip:'Montaje real: '+real};
- if(extras)return {kind:'extras',text:'Este artículo se monta con su código original y requiere complementos: '+extras+'.',tooltip:'Complementos: '+extras};
+ if(real){const includesExhibited=point.parts.some(p=>p.code===code);return {kind:'replacement',text:(includesExhibited?'Compra únicamente los productos para montaje indicados: '+real+'. No dupliques el código exhibido.':'No comprar el código exhibido '+code+'. Para el montaje, compra los códigos '+real+'.')+(extras?' Añade también los materiales adicionales indicados.':''),tooltip:'Productos para montaje: '+real};}
+ if(extras)return {kind:'extras',text:'Montar con el código exhibido original y añadir los materiales adicionales: '+extras+'.',tooltip:'Materiales adicionales: '+extras};
  return null;
 }
