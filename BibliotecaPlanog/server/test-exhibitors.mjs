@@ -155,3 +155,33 @@ await check('accessory code can be corrected without losing its PDF or permissio
  assert.equal((await accessory('CODIGO-ANTERIOR')).status,404);assert.equal((await accessory('CODIGO-CORRECTO')).status,200);
  assert.equal((await accessory('CODIGO-CORRECTO','DELETE',{confirm_code:'CODIGO-CORRECTO',revision:updated.revision})).status,200);
 });
+
+await check('PDF plans upload to Dropbox, remain private and never replace exhibit photos',async()=>{
+ const bytes=new TextEncoder().encode('%PDF-1.7\n% fixture\n');
+ const upload=(target,body=bytes)=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid+'&target='+target,{method:'POST',headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':'application/pdf'},body}));
+ role='reader';grants=[sid];
+ assert.equal((await upload('plan')).status,403);
+ role='admin';
+ assert.equal((await upload('photo')).status,415);
+ assert.equal((await upload('plan',image)).status,400);
+ const uploaded=await upload('plan');assert.equal(uploaded.status,201);
+ const {asset:pdf}=await uploaded.json();assert.match(pdf,/\.pdf$/);
+ assert.deepEqual(files.get(root+'/imagenes/'+pdf).bytes,bytes);
+ assert.throws(()=>m.validateExhibit({...data,photo:pdf}),/Imagen/);
+ assert.throws(()=>m.validateExhibit({...data,products:[{...data.products[0],drawing:pdf}]}),/Imagen/);
+ assert.equal(m.validateExhibit({...data,plan:pdf}).plan,pdf);
+ const denied=await request('','POST',{data:{...data,photo:pdf}});
+ assert.equal(denied.status,400);
+ const response=await request('','POST',{data:{...data,plan:pdf}});
+ assert.equal(response.status,201);
+ const rec=(await response.json()).record;
+ const path='/'+rec.id+'/assets/'+pdf;
+ role='reader';
+ assert.equal((await request(path+'?delivery=1')).status,404);
+ role='admin';
+ assert.equal((await request('/'+rec.id,'PATCH',{revision:rec.revision,data:{...rec.data,published:true}})).status,200);
+ role='reader';
+ assert.equal((await request(path+'?delivery=1')).status,200);
+ assert.equal((await (await request(path)).json()).dataUrl,'data:application/pdf;base64,'+Buffer.from(bytes).toString('base64'));
+ grants=[];assert.equal((await request(path+'?delivery=1')).status,404);role='admin';
+});

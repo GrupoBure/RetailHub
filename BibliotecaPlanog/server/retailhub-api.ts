@@ -355,11 +355,11 @@ export type ExhibitProduct={id:string;code:string;description:string;key:string;
 export type ExhibitData={name:string;project:string;family?:string;notes:string;referenceNote:string;photo:string;plan:string;planNote:string;products:ExhibitProduct[];published:boolean};
 export type ExhibitRecord={id:string;revision:string;updatedAt:string;data:ExhibitData};
 export const EXHIBIT_REFERENCE='Fotografía de referencia. Las zonas indican dónde se propone colocar los artículos actuales. Fabricar conforme al plano y al listado de este proyecto.';
-export const exhibitAssetName=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9-]{36}\.(jpg|png|webp)$/.test(v);
+export const exhibitAssetName=(v:unknown,allowPdf=false):v is string=>typeof v==='string'&&/^[a-f0-9-]{36}\.(jpg|png|webp|pdf)$/.test(v)&&(allowPdf||!v.endsWith('.pdf'));
 export function validateExhibit(v:any):ExhibitData{
  const fail=(message:string):never=>{throw Error(message);};
  const text=(s:unknown,max:number,required=false)=>typeof s==='string'&&s.length<=max&&(!required||!!s.trim())?s.trim():fail('Revisa los textos del exhibidor.');
- const asset=(s:unknown)=>s===''?'':exhibitAssetName(s)?s:fail('Imagen no válida.');
+ const asset=(s:unknown,plan=false)=>s===''?'':exhibitAssetName(s,plan)?s:fail(plan?'Plano no válido. Usa PDF, JPG, PNG o WebP.':'Imagen no válida.');
  const uuid=(s:unknown)=>typeof s==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(s)?s:fail('Identificador no válido.');
  if(!v||!Array.isArray(v.products)||v.products.length>100||typeof v.published!=='boolean')fail('Usa hasta 100 artículos por exhibidor.');
  const ids=new Set<string>();const products=v.products.map((p:any)=>{
@@ -370,7 +370,7 @@ export function validateExhibit(v:any):ExhibitData{
   if(v.published&&(!String(p.code||'').trim()||!String(p.description||'').trim()))fail('Completa el código y la descripción de cada artículo para publicar, o usa Guardar borrador para terminar después.');
   return {id,code:text(p.code,40,v.published),description:text(p.description,2000,v.published),key:text(p.key,100),brand:text(p.brand,100),dimensions:text(p.dimensions,2000),installation:text(p.installation,2000),source,image:asset(p.image),drawing:asset(p.drawing),specs:p.specs.map((s:any)=>({label:text(s.label,150,v.published),value:text(s.value,1000,v.published)})),zone,placement:text(p.placement,1000)};
  });
- const data={name:text(v.name,160,true),project:text(v.project,160),...(v.family===undefined?{}:{family:text(v.family,120)}),notes:text(v.notes,6000),referenceNote:text(v.referenceNote,2000,v.published),photo:asset(v.photo),plan:asset(v.plan),planNote:text(v.planNote,2000),products,published:v.published};
+ const data={name:text(v.name,160,true),project:text(v.project,160),...(v.family===undefined?{}:{family:text(v.family,120)}),notes:text(v.notes,6000),referenceNote:text(v.referenceNote,2000,v.published),photo:asset(v.photo),plan:asset(v.plan,true),planNote:text(v.planNote,2000),products,published:v.published};
  if(data.published&&(!data.photo||!data.products.length))fail('Agrega una fotografía y artículos antes de publicar.');
  return data;
 }
@@ -1255,6 +1255,10 @@ async function validateMountPoint(v:any,old:ExhibitPointMount|undefined,code:str
  return {code,parts:await read(v.parts),extras:await read(v.extras),notes:v.notes.trim()};
 }
 
+function validateExhibitWrite(data:unknown){
+ try{return validateExhibit(data);}
+ catch(e){throw new PortalError(400,e instanceof Error?e.message:'Revisa el exhibidor antes de guardar.');}
+}
 async function exhibitRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
  const store=await requireStore(query.get('store'),user,'exhibitors'),admin=user.app_metadata.role==='admin';
@@ -1285,12 +1289,19 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
  }
  if(p.length===2&&p[1]==='assets'&&method==='POST'){
   if(!sharedEdit)membership(user,true);let mime:string,bytes:Uint8Array;const type=(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+  if(type==='application/pdf'){
+   if(query.get('target')!=='plan')throw new PortalError(415,'El PDF solo se permite como plano.');
+   const pdf=await bounded(r,EXHIBIT_IMAGE_LIMIT);
+   if(new TextDecoder().decode(pdf.subarray(0,5))!=='%PDF-')throw new PortalError(400,'El archivo no es un PDF válido.');
+   await ensureExhibitFolders(root);const asset=crypto.randomUUID()+'.pdf';
+   await exhibitWrite(root+'/imagenes/'+asset,pdf);return json({asset},201);
+  }
   try{if(/^image\/(jpeg|png|webp)$/.test(type)){mime=type;bytes=await bounded(r,EXHIBIT_IMAGE_LIMIT);}else if(type==='application/json'||!type){const b=await bodyJSON(r,14000000);({mime,bytes}=decodeExhibitImage(b.dataUrl));}else throw new ExhibitImageError('Selecciona una imagen JPG, PNG o WebP.',415);checkExhibitImage(mime,bytes);}catch(e){if(e instanceof ExhibitImageError)throw new PortalError(e.status,e.message);throw e;}
   await ensureExhibitFolders(root);const name=crypto.randomUUID()+'.'+(mime==='image/jpeg'?'jpg':mime==='image/png'?'png':'webp');await exhibitWrite(root+'/imagenes/'+name,bytes);return json({asset:name},201);
  }
  if(p.length===1&&method==='POST'){
-  membership(user,true);const b=await bodyJSON(r,800000);const data=validateExhibit(b.data);await ensureExhibitFolders(root);
-  for(const asset of exhibitAssets(data)){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file')throw new PortalError(400,'Falta una imagen del exhibidor.');}
+  membership(user,true);const b=await bodyJSON(r,800000);const data=validateExhibitWrite(b.data);await ensureExhibitFolders(root);
+  for(const asset of exhibitAssets(data)){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file')throw new PortalError(400,'Falta un archivo del exhibidor.');}
   const id=crypto.randomUUID(),meta=await exhibitWrite(root+'/registros/'+id+'.json',new TextEncoder().encode(JSON.stringify({data})));return json({record:{id,revision:meta.rev,updatedAt:meta.server_modified,data}},201);
  }
  const rec=await exhibitRead(root,p[1]);if(!admin&&!rec.data.published)throw new PortalError(404,'Exhibidor no disponible.');
@@ -1320,15 +1331,15 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
   }
  }
  if(p.length===4&&p[2]==='assets'&&method==='GET'){
-  if(!exhibitAssetName(p[3])||!exhibitAssets(rec.data).includes(p[3]))throw new PortalError(404,'Imagen no disponible.');
+  if(!exhibitAssetName(p[3],p[3]===rec.data.plan)||!exhibitAssets(rec.data).includes(p[3]))throw new PortalError(404,'Archivo no disponible.');
   const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+p[3]});if(f['.tag']!=='file'||f.size>10000000||String(f.path_lower)!==(root+'/imagenes/'+p[3]).toLowerCase())throw new PortalError(404,'Imagen no disponible.');
   if(new URL(r.url).searchParams.has('delivery'))return json({url:await dropboxDelivery(f.id,f.rev)});
- const bytes=await bounded(await content('files/download',{path:f.id}),10000000);const mime=p[3].endsWith('.jpg')?'image/jpeg':p[3].endsWith('.png')?'image/png':'image/webp';return json({dataUrl:rasterDataURL(bytes,mime)});
+ const bytes=await bounded(await content('files/download',{path:f.id}),10000000);const mime=p[3].endsWith('.pdf')?'application/pdf':p[3].endsWith('.jpg')?'image/jpeg':p[3].endsWith('.png')?'image/png':'image/webp';return json({dataUrl:rasterDataURL(bytes,mime)});
  }
  if(p.length===2&&(method==='PATCH'||method==='DELETE')){
   if(method==='DELETE'||!sharedEdit)membership(user,true);const b=await bodyJSON(r,800000);if(b.revision!==rec.revision)throw new PortalError(409,'El exhibidor cambió. Vuelve a abrirlo antes de guardar.');
   if(method==='DELETE'){if(b.confirm_name!==rec.data.name)throw new PortalError(400,'Confirma el nombre del exhibidor.');await dbx('files/delete_v2',{path:root+'/registros/'+rec.id+'.json',parent_rev:rec.revision});return json({ok:true});}
-  const data=validateExhibit(b.data);if(!admin&&data.published!==rec.data.published)throw new PortalError(403,'Solo un administrador puede cambiar la visibilidad.');for(const asset of exhibitAssets(data)){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file')throw new PortalError(400,'Falta una imagen del exhibidor.');}
+  const data=validateExhibitWrite(b.data);if(!admin&&data.published!==rec.data.published)throw new PortalError(403,'Solo un administrador puede cambiar la visibilidad.');for(const asset of exhibitAssets(data)){const f=await dbx('files/get_metadata',{path:root+'/imagenes/'+asset});if(f['.tag']!=='file')throw new PortalError(400,'Falta un archivo del exhibidor.');}
   const meta=await exhibitWrite(root+'/registros/'+rec.id+'.json',new TextEncoder().encode(JSON.stringify({data})),rec.revision);return json({record:{id:rec.id,revision:meta.rev,updatedAt:meta.server_modified,data}});
  }
  throw new PortalError(404,'Ruta de exhibidores no disponible.');

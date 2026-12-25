@@ -30,7 +30,7 @@ export default function GraphicPdfPreview({url,name}:{url:string;name:string}){
    <button type="button" className="secondary small" aria-label="Página anterior" disabled={!pdf||page<=1||busy} onClick={()=>setPage(n=>n-1)}><ChevronLeft size={17}/></button>
    <span style={{fontSize:13}} aria-live="polite">{pdf?`Página ${page} de ${pdf.numPages}`:'Preparando PDF…'}</span>
    <button type="button" className="secondary small" aria-label="Página siguiente" disabled={!pdf||page>=pdf.numPages||busy} onClick={()=>setPage(n=>n+1)}><ChevronRight size={17}/></button>
-   <a className="secondary small" href={url} target="_blank" rel="noreferrer"><ExternalLink size={15}/>Abrir PDF</a>
+   {!url.startsWith('data:')&&<a className="secondary small" href={url} target="_blank" rel="noreferrer"><ExternalLink size={15}/>Abrir PDF</a>}
   </div>
   {error?<p role="alert">{error}</p>:<><div style={{maxHeight:'62vh',overflow:'auto',border:'1px solid #d6e3e8',borderRadius:8,background:'#fff',minHeight:140}}><canvas ref={canvas} role="img" aria-label={`${name}, página ${page}`} style={{display:'block',maxWidth:'100%',visibility:busy?'hidden':'visible'}}/></div>{busy&&<p role="status" style={{display:'flex',alignItems:'center',justifyContent:'center',gap:8}}><LoaderCircle size={17} className="spin"/>Cargando página…</p>}</>}
  </div>;
