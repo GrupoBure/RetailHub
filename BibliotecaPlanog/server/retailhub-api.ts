@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'module-permissions-matrix-v2';
+const API_BUILD = 'receipt-orders-v1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -43,20 +43,20 @@ function membership(u:any,admin=false){
 }
 const portalViewer=(u:any)=>u?.app_metadata?.role==='viewer';
 // A module switch can restrict, but never expand, a user's existing resource privileges.
-const menuModules=['graphics','accessories','library','receiving','mounting','dashboard','provider-documents','quotes','provider-pending','truper-images','exhibitors','mail','activity','users','connections'] as const;
-const downloadModules=['library','graphics','accessories'] as const;
+const menuModules=['graphics','accessories','library','receiving','receipt','mounting','dashboard','provider-documents','quotes','provider-pending','truper-images','exhibitors','mail','activity','users','connections'] as const;
+const downloadModules=['library','graphics','accessories','receipt'] as const;
 export function moduleEnabled(u:any,name:string){return u.app_metadata?.role==='admin'||u.app_metadata?.role==='viewer'||u.app_metadata?.module_access?.[name]!==false;}
-export function moduleDownload(u:any,name:string){return moduleEnabled(u,name)&&(u.app_metadata?.role==='admin'||u.app_metadata?.role==='viewer'||u.app_metadata?.module_downloads?.[name]!==false);}
+export function moduleDownload(u:any,name:string){return moduleEnabled(u,name)&&(u.app_metadata?.role==='admin'||u.app_metadata?.role==='viewer'||(name==='receipt'?u.app_metadata?.module_downloads?.[name]===true:u.app_metadata?.module_downloads?.[name]!==false));}
 function requireMenu(u:any,name:string){if(!moduleEnabled(u,name))throw new PortalError(403,'No tienes acceso a este módulo.');}
 function requireDownload(u:any,name:string){if(!moduleDownload(u,name))throw new PortalError(403,'No tienes permiso para descargar en este módulo.');}
 export function validateModuleSwitches(input:any,keys:readonly string[],previous:any={}){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!keys.includes(k)||typeof input[k]!=='boolean'))throw new PortalError(400,'Permisos de módulo no válidos.');
  return {...previous,...input};
 }
-const moduleNames=['accessories','receiving','dashboard'] as const;
+const moduleNames=['accessories','receiving','dashboard','receipt'] as const;
 type ManagedModule=typeof moduleNames[number];
-type ModuleAction='view'|'create'|'edit'|'delete';
-type ModuleGrant=Record<ModuleAction,boolean>;
+type ModuleAction='view'|'create'|'edit'|'delete'|'correct';
+type ModuleGrant=Record<Exclude<ModuleAction,'correct'>,boolean>&{correct?:boolean};
 const moduleActions=['view','create','edit','delete'] as const;
 function explicitModule(user:any,name:ManagedModule):ModuleGrant|undefined{
  const g=user?.app_metadata?.module_permissions?.[name];
@@ -68,21 +68,22 @@ export function modulePermission(user:any,name:ManagedModule,action:ModuleAction
  if(meta.role==='viewer')return action==='view';
  if(!moduleEnabled(user,name))return false;
  const g=explicitModule(user,name);
- if(g)return action==='view'?g.view||g.create||g.edit||g.delete:g[action]&&g.view;
+ if(g)return action==='view'?g.view||g.create||g.edit||g.delete||g.correct===true:g[action]===true&&g.view;
+ if(name==='receipt'||action==='correct')return false;
  if(name==='accessories')return action==='view'?['accessories_view_all','accessories_create','accessories_edit','accessories_delete'].some(k=>meta[k]===true):meta['accessories_'+action]===true;
  return action==='view'; // preserve previously authorized store readers; requireStore still limits stores.
 }
-function moduleGrants(user:any){return Object.fromEntries(moduleNames.map(name=>[name,Object.fromEntries(moduleActions.map(a=>[a,modulePermission(user,name,a)]))]));}
+function moduleGrants(user:any){return Object.fromEntries(moduleNames.map(name=>[name,Object.fromEntries([...moduleActions,...(name==='receipt'?['correct' as const]:[])].map(a=>[a,modulePermission(user,name,a)]))]));}
 function configuredModules(user:any){return moduleNames.filter(name=>!!explicitModule(user,name));}
 function requireModule(user:any,name:ManagedModule,action:ModuleAction){
- if(!modulePermission(user,name,action))throw new PortalError(403,'No tienes permiso para '+({view:'consultar',create:'crear en',edit:'modificar',delete:'eliminar en'}[action])+' este módulo.');
+ if(!modulePermission(user,name,action))throw new PortalError(403,'No tienes permiso para '+({view:'consultar',create:'crear en',edit:'modificar',delete:'eliminar en',correct:'corregir conteos en'}[action])+' este módulo.');
 }
 export function validateModuleGrants(input:any,previous:any={}){
  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).some(k=>!moduleNames.includes(k as ManagedModule)))throw new PortalError(400,'Permisos de módulo no válidos.');
  const next={...previous};
  for(const name of moduleNames){if(!Object.hasOwn(input,name))continue;const g=input[name];
- if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).length!==4||!moduleActions.every(a=>typeof g[a]==='boolean'))throw new PortalError(400,'Revisa los cuatro permisos del módulo.');
- next[name]={view:g.view||g.create||g.edit||g.delete,create:g.create,edit:g.edit,delete:g.delete};}
+ if(!g||typeof g!=='object'||Array.isArray(g)||Object.keys(g).some(k=>!moduleActions.includes(k as any)&&!(name==='receipt'&&k==='correct'))||!moduleActions.every(a=>typeof g[a]==='boolean')||(name==='receipt'&&g.correct!==undefined&&typeof g.correct!=='boolean'))throw new PortalError(400,'Revisa los cuatro permisos del módulo.');
+ next[name]={view:g.view||g.create||g.edit||g.delete||(name==='receipt'&&g.correct===true),create:g.create,edit:g.edit,delete:g.delete,...(name==='receipt'?{correct:g.correct===true}:{})};}
  return next;
 }
 const receivingBaseName=(name:string)=>/^(?:listadocodigosxgondola|listadocodigosporgondola|baserecepcion)/.test(name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,''))&&/\.xlsx$/i.test(name);
@@ -1455,6 +1456,68 @@ async function mountWrite(path:string,bytes:Uint8Array,revision?:string){
  if(response.status===409)throw new PortalError(409,'Otra persona actualizó este plano. Recarga para consultar su avance antes de guardar.');
  if(!response.ok)throw new PortalError(response.status===429?429:502,'No se pudo guardar el avance en Dropbox.');return await response.json();
 }
+// Receipt orders: all writes are store-scoped, permission checked and compare-and-swap.
+// Data contains only compact checklist rows and the audit log, never photos or PDF bytes.
+type ReceiptEvent={id:string;delta:number;at:string;by:string;userId:string;note:string};
+type ReceiptLine={id:string;concept:string;expected:number;reference:string;received:number;events:ReceiptEvent[]};
+function validatedReceiptLines(value:unknown):ReceiptLine[]{
+ if(!Array.isArray(value)||!value.length||value.length>1500)throw new PortalError(400,'La orden debe contener entre 1 y 1,500 partidas.');
+ const ids=new Set<string>();
+ return value.map((l:any)=>{
+  const concept=typeof l?.concept==='string'?l.concept.trim():'',reference=typeof l?.reference==='string'?l.reference.trim():'';
+  if(!uuid(l?.id)||ids.has(l.id)||!concept||concept.length>500||reference.length>1000||!Number.isSafeInteger(l.expected)||l.expected<1||l.expected>1000000)throw new PortalError(400,'Revisa los conceptos y las cantidades solicitadas.');
+  ids.add(l.id);return {id:l.id,concept,expected:l.expected,reference,received:0,events:[]};
+ });
+}
+function receiptSummary(row:any){const items=row.data.items as ReceiptLine[];return {id:row.id,name:row.name,revision:row.revision,updated_at:row.updated_at,partidas:items.length,expected:items.reduce((n,l)=>n+l.expected,0),received:items.reduce((n,l)=>n+l.received,0)};}
+async function receiptRoutes(r:Request,p:string[],user:any){
+ requireModule(user,'receipt','view');
+ const method=r.method,store=await requireStore(new URL(r.url).searchParams.get('store'),user);
+ const query='/rest/v1/rh_receipt_orders?store_id=eq.'+store.id+'&archived=eq.false';
+ if(p.length===1&&method==='GET'){
+  const rows=await supa(query+'&select=id,name,data,revision,updated_at&order=updated_at.desc&limit=500');return json({orders:rows.map(receiptSummary)});
+ }
+ if(p.length===1&&method==='POST'){
+  requireModule(user,'receipt','create');const b=await bodyJSON(r,1200000);
+  const name=typeof b.name==='string'?b.name.trim():'',source=typeof b.source==='string'?b.source.trim().slice(0,240):'';
+  if(!name||name.length>120)throw new PortalError(400,'Escribe un nombre de orden.');
+  const items=validatedReceiptLines(b.items);
+  const existing=await supa(query+'&select=id&name=ilike.'+encodeURIComponent(name.replace(/[%_*]/g,'\\$&'))+'&limit=1');
+  if(existing.length)throw new PortalError(409,'Ya existe una orden con este nombre.');
+  const rows=await supa('/rest/v1/rh_receipt_orders',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({store_id:store.id,name,data:{source,items}})});return json({order:rows[0]},201);
+ }
+ if(!uuid(p[1]))throw new PortalError(404,'Orden no disponible.');
+ const path=query+'&id=eq.'+p[1];
+ const read=async()=>{const rows=await supa(path+'&select=*');if(!rows[0])throw new PortalError(404,'Orden no disponible.');return rows[0];};
+ if(p.length===2&&method==='GET')return json({order:await read()});
+ if(p.length===3&&p[2]==='export'&&method==='GET'){requireDownload(user,'receipt');return json({order:await read()});}
+ if(p.length===2&&method==='DELETE'){
+  requireModule(user,'receipt','delete');const b=await bodyJSON(r),row=await read();
+  if(b.confirm!==row.name||b.revision!==row.revision)throw new PortalError(409,'La orden cambió. Actualiza y confirma su nombre.');
+  const rows=await supa(path+'&revision=eq.'+row.revision,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived:true,revision:row.revision+1,updated_at:new Date().toISOString()})});
+  if(!rows.length)throw new PortalError(409,'La orden cambió. Actualiza e inténtalo de nuevo.');return json({ok:true});
+ }
+ if(p.length===3&&p[2]==='count'&&method==='POST'){
+  const b=await bodyJSON(r),delta=b.delta,note=typeof b.note==='string'?b.note.trim():'';
+  if(!uuid(b.item)||!uuid(b.event)||!Number.isSafeInteger(delta)||delta===0||Math.abs(delta)>1000000||note.length>500)throw new PortalError(400,'Ingresa una cantidad entera válida.');
+  if(delta<0){requireModule(user,'receipt','correct');if(!note)throw new PortalError(400,'Escribe el motivo de la corrección.');}else requireModule(user,'receipt','edit');
+  // Retry only on a concurrent revision change. Each event has a client-generated idempotency key.
+  for(let attempt=0;attempt<5;attempt++){
+   const row=await read(),items=row.data.items as ReceiptLine[],item=items.find(l=>l.id===b.item);if(!item)throw new PortalError(404,'Partida no disponible.');
+   const previous=items.flatMap(l=>l.events.map(e=>({line:l.id,event:e}))).find(e=>e.event.id===b.event);
+   if(previous){if(previous.line!==b.item||previous.event.delta!==delta||previous.event.note!==note)throw new PortalError(409,'El identificador de conteo ya fue utilizado.');return json({order:row});}
+   if(item.received+delta<0||item.received+delta>10000000)throw new PortalError(400,'La corrección no puede dejar una cantidad negativa o exceder el límite.');
+   const event:ReceiptEvent={id:b.event,delta,at:new Date().toISOString(),by:String(user.user_metadata?.name||user.email?.split('@')[0]||'Usuario').slice(0,100),userId:user.id,note};
+   const next={...row.data,items:items.map(l=>l.id===b.item?{...l,received:l.received+delta,events:[...l.events,event]}:l)};
+   if(JSON.stringify(next).length>5000000)throw new PortalError(400,'El historial de esta orden alcanzó el límite. Exporta y crea una nueva orden.');
+   const rows=await supa(path+'&revision=eq.'+row.revision,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({data:next,revision:row.revision+1,updated_at:event.at})});
+   if(rows.length)return json({order:rows[0]});
+  }
+  throw new PortalError(409,'La orden está siendo actualizada. Reintenta el mismo conteo.');
+ }
+ throw new PortalError(404,'Ruta de recepción no disponible.');
+}
+
 async function mountingRoutes(r:Request,p:string[],user:any){
  const method=r.method,query=new URL(r.url).searchParams;
  if(p.length===2&&p[1]==='stores'&&method==='GET'){
@@ -1600,7 +1663,7 @@ async function handleRequest(r:Request){
  const segments=new URL(r.url).pathname.split('/').filter(Boolean);const index=segments.indexOf('retailhub-api');const p=index>=0?segments.slice(index+1):segments;const route=p.join('/'); const method=r.method;
  if(method==='OPTIONS'){sameOrigin(r);return new Response(null,{status:204,headers:cors});}
  if(method!=='GET')sameOrigin(r);
- if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{modulePermissionMatrix:true,modulePermissions:true,mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,exhibitMount:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
+ if(route==='status'&&method==='GET')return json({version:API_VERSION,build:API_BUILD,features:{receiptOrders:true,modulePermissionMatrix:true,modulePermissions:true,mounting:true,mountingEvidence:true,graphicsFolderDeletion:true,graphicsManagement:true,liveDocuments:true,replaceReceivingBase:true,graphicsPermissions:true,accessories:true,accessoryPermissions:true,exhibitImageBinary:true,exhibitTruper:true,truperCatalog:true,exhibitors:true,exhibitMount:true,activity:true,deleteStores:true,editStores:true,storeSections:true,deleteDocuments:true,storeDashboard:true,dashboardTemplates:true,quotes:true,quotePermissions:true,quoteTools:true,quoteRecords:true},auth:authReady(),dropboxApp:!!(config().dbxKey&&config().dbxSecret),root:authReady()?undefined:null});
  if(route==='login'&&method==='POST'){
  const b:any=await bodyJSON(r);if(typeof b.password!=='string'||b.password.length>256)throw new PortalError(400,'Revisa tu usuario y contraseña.');
  let data:any;
@@ -1653,7 +1716,7 @@ async function handleRequest(r:Request){
   return new Response(original.body,{headers:{...cors,'Content-Type':mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Disposition':(url.searchParams.has('download')||mime==='application/octet-stream'?'attachment':'inline')+"; filename*=UTF-8''"+encodeURIComponent(e.name).replace(/'/g,'%27')}});
  }
  const admin=['sync','dropbox'].includes(p[0]); const user=await requireUser(r,admin);
- const moduleRoute=({graphics:'graphics',accessories:'accessories',mounting:'mounting',exhibitors:'exhibitors','provider-documents':'provider-documents','provider-pending':'provider-pending','truper-images':'truper-images','quote-files':'quotes','quote-suppliers':'quotes','quote-records':'quotes','quote-templates':'quotes','quote-boards':'quotes','dashboard-templates':'dashboard',etiquetado:'library',users:'users',connections:'connections'} as Record<string,string>)[p[0]];
+ const moduleRoute=({graphics:'graphics',accessories:'accessories',mounting:'mounting',receipt:'receipt',exhibitors:'exhibitors','provider-documents':'provider-documents','provider-pending':'provider-pending','truper-images':'truper-images','quote-files':'quotes','quote-suppliers':'quotes','quote-records':'quotes','quote-templates':'quotes','quote-boards':'quotes','dashboard-templates':'dashboard',etiquetado:'library',users:'users',connections:'connections'} as Record<string,string>)[p[0]];
  if(moduleRoute)requireMenu(user,moduleRoute);
  if(p[0]==='etiquetado')requireDownload(user,'library');
  if(route==='activity')requireMenu(user,'activity');
@@ -1667,6 +1730,7 @@ async function handleRequest(r:Request){
  if(p[0]==='graphics')return await graphicsRoutes(r,p,user);
  if(p[0]==='accessories')return await accessoryRoutes(r,p,user);
  if(p[0]==='mounting')return await mountingRoutes(r,p,user);
+ if(p[0]==='receipt')return await receiptRoutes(r,p,user);
  if(p[0]==='exhibitors')return await exhibitRoutes(r,p,user);
  if(route==='truper-images/dimension-media'&&method==='POST'){
   if(user.app_metadata.role!=='admin'&&!portalViewer(user)&&user.app_metadata?.module_access?.['truper-images']!==true)throw new PortalError(403,'No tienes acceso al módulo de imágenes.');
@@ -2026,6 +2090,7 @@ export async function handle(r:Request){
  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
 Deno.serve(handle);
+
 
 
 
