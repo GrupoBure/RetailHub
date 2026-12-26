@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {collectFamilyExhibits,runFamilyExports} from '../source/src/exhibit-family-export.ts';
+import {collectFamilyExhibits,runFamilyExports,saveFamilyExportFile} from '../source/src/exhibit-family-export.ts';
 const row=(id,name,family='Regaderas',count=2)=>({id,name,family,count});
 const a=row('a','Módulo 1'),b=row('b','Módulo 2'),c=row('c','Módulo 10'),empty=row('empty','Vacío','Regaderas',0);
 const pages=[{exhibitors:[c,row('other','Lámpara','Luminarias'),a],next:'p2'},{exhibitors:[b,a,empty],next:null}];
@@ -20,3 +20,16 @@ const cancelled=await runFamilyExports([a,b],async r=>({name:r.id+'.xlsx',blob:n
 assert.equal(cancelled.done,1);assert.equal(cancelled.cancelled,true);
 await assert.rejects(()=>collectFamilyExhibits('Regaderas',v=>v.family,async()=>({exhibitors:[],next:'same'})),/no avanzó/);
 console.log('PASS family export: pagination, family filter, deduplication, independent files, naming collisions, partial errors and cancellation');
+
+const fallback=[];
+const excel=new Blob(['workbook']);
+const method=await saveFamilyExportFile('1085 - Tablero Placas Línea Italiana Blanca.xlsx',excel,async()=>{throw new DOMException('A requested file or directory could not be found at the time an operation was processed.','NotFoundError');},(name,blob)=>fallback.push({name,blob}));
+assert.equal(method,'browser-fallback');
+assert.equal(fallback.length,1);
+assert.equal(fallback[0].blob,excel);
+assert.equal(await saveFamilyExportFile('ok.xlsx',excel,async()=>{},()=>{throw Error('Unexpected fallback');}),'folder');
+const stopped=new AbortController();
+await assert.rejects(()=>saveFamilyExportFile('cancelled.xlsx',excel,async()=>{stopped.abort();throw Error('Folder unavailable');},()=>{throw Error('Unexpected fallback');},stopped.signal),e=>e.name==='AbortError');
+assert.equal(await saveFamilyExportFile('browser.xlsx',excel,null,(name,blob)=>fallback.push({name,blob})),'browser');
+assert.equal(fallback.length,2);
+console.log('PASS local folder error: same Excel falls back to individual browser download, cancellation respected');
