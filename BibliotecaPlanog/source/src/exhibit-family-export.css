@@ -1,0 +1,3 @@
+.ex-family-heading{flex-wrap:wrap;justify-content:flex-start}
+.ex-family-heading>button{margin-left:auto}
+@media(max-width:600px){.ex-family-heading>button{margin-left:0;width:100%;justify-content:center}}
