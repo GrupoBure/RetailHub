@@ -18,12 +18,12 @@ const storeA='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',storeB='bbbbbbbb-bbbb-4bbb-8
 let userStoreIds=[storeA],fileStore='a',folderMoved=false,currentFilename='Prueba á.pdf',currentSection='Planogramas',catalogOverride=null;
 const storeRows=[{id:storeA,name:'Tienda A',enabled:true,dropbox_id:'id:store-a',path_lower:'/retail hub/portal/tienda a'},{id:storeB,name:'Tienda B',enabled:true,dropbox_id:'id:store-b',path_lower:'/retail hub/portal/tienda b'}];
 let documentDeleted=false,dropboxFileDeleted=false,deleteDropboxFailure=false,deleteDatabaseFailure=false,metadataFolder=false,liveFilename='',fileRevision='a1c10ce0dd78';
-let role='reader',disabled=false,published=true,oauthExchanges=0;
+let role='reader',disabled=false,published=true,oauthExchanges=0,modulePermissions={};
 let dashboards=new Map(),dashboardTemplates=new Map(),quoteBoards=new Map(),quoteTemplates=new Map(),quoteApprovals=[];
 let quotePermission=false,quoteViewStores=[],quoteApproveStores=[],quoteFileDbFailure=false;
 const quoteFileRows=new Map(),quoteFileMeta=new Map();
 let settings=new Map(),calls=[],createdFolders=new Map(),folderOverrides=new Map(),failNextMoveTo='';
-const user=()=>({id:uid,email:'victor@usuarios.retailhub.invalid',user_metadata:{store_ids:[storeB],role:'admin'},app_metadata:{rh_portal:true,role,disabled,quote_approval:quotePermission,quote_view_store_ids:quoteViewStores,quote_approve_store_ids:quoteApproveStores,store_ids:userStoreIds}});
+const user=()=>({id:uid,email:'victor@usuarios.retailhub.invalid',user_metadata:{store_ids:[storeB],role:'admin'},app_metadata:{rh_portal:true,role,disabled,module_permissions:modulePermissions,quote_approval:quotePermission,quote_view_store_ids:quoteViewStores,quote_approve_store_ids:quoteApproveStores,store_ids:userStoreIds}});
 const reply=(data,status=200)=>new Response(data===null?null:JSON.stringify(data),{status});
 globalThis.fetch=async(url,init={})=>{
  url=String(url);calls.push({url,init});const u=new URL(url);
@@ -168,7 +168,7 @@ await check('admin upload accepts PDF chunks and commits metadata; invalid first
  assert.equal((await request('upload/chunk',{method:'POST',headers,body:'html'})).status,400);
  assert.equal((await request('upload/chunk',{method:'POST',headers,body:'%PDF-test'})).status,200);
  assert.equal((await request('upload/finish',{method:'POST',headers:{...headers,'X-Upload-Offset':'9'},body:''})).status,200);
- const saved=JSON.parse(calls.at(-1).init.body);assert.equal(saved.filename,'Prueba á.pdf');assert.equal(saved.category,'Planogramas');assert.equal(saved.published,undefined);
+ const saved=JSON.parse(calls.filter(c=>c.url.includes('/rest/v1/rh_documents?on_conflict=dropbox_id')&&c.init.method==='POST').at(-1).init.body);assert.equal(saved.filename,'Prueba á.pdf');assert.equal(saved.category,'Planogramas');assert.equal(saved.published,undefined);
 });
 await check('Dropbox returns to the exact approved domain that started authorization',async()=>{
  for(const origin of ['https://retailhub.mx','https://www.retailhub.mx']){
@@ -415,6 +415,51 @@ await check('permission revocation and retired stores block dashboard reads and 
  role='admin';assert.equal((await request(dashPath,{method:'PATCH',body:{revision:3,items:[]}})).status,404);storeRows.find(v=>v.id===storeA).enabled=true;
 });
 await check('dashboard capability is advertised',async()=>assert.equal((await (await request('status',{token:null})).json()).features.storeDashboard,true));
+// Explicit module permissions override legacy read-only access; each mutation is checked independently.
+await check('granular dashboard and receiving permissions enforce assigned stores and actions independently',async()=>{
+ const grant=(view,create=false,edit=false,remove=false)=>({view,create,edit,delete:remove});
+ const saved=structuredClone(dashboards.get(storeA));role='reader';userStoreIds=[storeA];
+ try{
+ modulePermissions={dashboard:grant(false),receiving:grant(false),accessories:grant(false)};
+ assert.equal((await request(dashPath)).status,403);
+ assert.equal((await request('documents?scope=receiving&store='+storeA)).status,403);
+ assert.equal((await request('accessories')).status,403);
+ assert.equal((await request('accessories/AB',{method:'POST',body:{}})).status,403);
+ assert.equal((await request('accessories/AB',{method:'PATCH',body:{}})).status,403);
+ assert.equal((await request('accessories/AB',{method:'DELETE',body:{}})).status,403);
+ modulePermissions={dashboard:grant(true,true),receiving:grant(true),accessories:grant(true)};
+ assert.equal((await request(dashPath)).status,200);
+ assert.equal((await request('stores/'+storeB+'/dashboard')).status,404);
+ const old=structuredClone(dashboards.get(storeA)),added=item({id:crypto.randomUUID(),title:'Actividad nueva'});
+ const patch=(revision,items)=>request(dashPath,{method:'PATCH',body:{revision,items}});
+ assert.equal((await patch(old.revision,[...old.items,added])).status,200);
+ let board=dashboards.get(storeA);
+ assert.equal((await patch(board.revision,board.items.map(x=>({...x,title:'No autorizado'})))).status,403);
+ assert.equal((await patch(board.revision,board.items.filter(x=>x.id!==added.id))).status,403);
+ assert.equal((await request('upload/start',{method:'POST',body:{scope:'receiving',filename:'Base recepción.xlsx',category:'Listados',store_id:storeA}})).status,403);
+ assert.equal((await request('documents/'+id,{method:'DELETE',body:{scope:'receiving',confirm_filename:'Prueba á.pdf'}})).status,403);
+ modulePermissions.dashboard=grant(true,false,true);
+ assert.equal((await patch(board.revision,board.items.map(x=>x.id===added.id?{...x,title:'Editada'}:x))).status,200);
+ board=dashboards.get(storeA);
+ assert.equal((await patch(board.revision,[...board.items,item({id:crypto.randomUUID()})])).status,403);
+ assert.equal((await patch(board.revision,board.items.filter(x=>x.id!==added.id))).status,403);
+ modulePermissions.dashboard=grant(true,false,false,true);
+ assert.equal((await patch(board.revision,board.items.filter(x=>x.id!==added.id))).status,200);
+ modulePermissions.receiving=grant(true,true,true,true);
+ assert.equal((await request('upload/start',{method:'POST',body:{filename:'Prueba.pdf',category:'Planogramas',store_id:storeA}})).status,403);
+ assert.equal((await request('upload/start',{method:'POST',body:{scope:'receiving',filename:'Prueba.pdf',category:'Planogramas',store_id:storeA}})).status,403);
+ assert.equal((await request('documents/'+id,{method:'DELETE',body:{scope:'receiving',confirm_filename:'Prueba á.pdf'}})).status,403);
+ assert.equal((await request('documents/'+id,{method:'DELETE',body:{confirm_filename:'Prueba á.pdf'}})).status,403);
+ }finally{dashboards.set(storeA,saved);modulePermissions={};role='admin';}
+});
+await check('module grants reject invalid shape and keep unrelated modules',async()=>{
+ const grant={view:false,create:true,edit:false,delete:false};
+ assert.equal(apiModule.validateModuleGrants({dashboard:grant}).dashboard.view,true);
+ assert.throws(()=>apiModule.validateModuleGrants({dashboard:{view:true}}));
+ assert.throws(()=>apiModule.validateModuleGrants({users:grant}));
+ const old={receiving:{view:true,create:false,edit:false,delete:false}};
+ assert.deepEqual(apiModule.validateModuleGrants({dashboard:grant},old).receiving,old.receiving);
+});
 // Reusable snapshots: save a sanitized server-side copy and apply independently.
 let savedTemplateId;
 const sourceTasks=[item({status:'Terminado',owner:'Original',notes:'Privado',due:'2026-12-02'}),item({id:childId,parent_id:taskId,title:'Validar PDF',status:'No aplica',owner:'Responsable',notes:'Nota',due:'2026-11-02'})];

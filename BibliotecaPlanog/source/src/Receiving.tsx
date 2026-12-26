@@ -28,7 +28,8 @@ function ProductPhoto({product}:{product:ReceivingProduct}){
  <a className="rx-source" href={receivingSheetURL(product.code)} target="_blank" rel="noreferrer">Consultar ficha oficial de Truper <ExternalLink size={14}/></a>
  <dialog ref={dialog} className="rx-image-dialog" onClose={()=>setZoom(false)}><button className="secondary" onClick={()=>dialog.current?.close()}>Cerrar imagen</button>{src&&<img src={src} alt={product.description}/>}</dialog></div>;
 }
-export default function Receiving({api,admin,visible,stores,store,onStore,preview=false,liveDocuments=false,replaceBase=false}:{api:Api;admin:boolean;visible:boolean;stores:Store[];store:Store|null;onStore:(s:Store|null)=>void;preview?:boolean;liveDocuments?:boolean;replaceBase?:boolean}){
+export default function Receiving({api,admin,permissions,visible,stores,store,onStore,preview=false,liveDocuments=false,replaceBase=false}:{api:Api;admin:boolean;permissions?:{view:boolean;create:boolean;edit:boolean;delete:boolean};visible:boolean;stores:Store[];store:Store|null;onStore:(s:Store|null)=>void;preview?:boolean;liveDocuments?:boolean;replaceBase?:boolean}){
+ const canCreate=admin||permissions?.create===true,canEdit=admin||permissions?.edit===true,canDelete=admin||permissions?.delete===true;
  const [uploading,setUploading]=useState(false),[uploadProgress,setUploadProgress]=useState(0),[message,setMessage]=useState(''),[watchError,setWatchError]=useState('');
  const fileInput=useRef<HTMLInputElement>(null),current=useRef<{document:Doc|null;query:string;uploading:boolean}>({document:null,query:'',uploading:false}),retainedQuery=useRef('');
  const apiRef=useRef(api);apiRef.current=api;
@@ -41,12 +42,12 @@ export default function Receiving({api,admin,visible,stores,store,onStore,previe
   if(!store){setIndex(null);setDocument(null);setPhase('');return;}if(preview){setPhase('');setIndex(null);return;}
   const controller=new AbortController(),signal=controller.signal;let active=true;
   setIndex(null);setDocument(null);setPhase('Buscando la base de recepción de esta tienda…');
-  const list=async()=>{const result=await apiRef.current('documents?store='+encodeURIComponent(store.id),{signal});if(!Array.isArray(result.documents))throw Error('No se pudo consultar la base de esta tienda.');return (result.documents as Doc[]).filter(isReceivingBase).sort((a,b)=>b.modified_at.localeCompare(a.modified_at));};
+  const list=async()=>{const result=await apiRef.current('documents?scope=receiving&store='+encodeURIComponent(store.id),{signal});if(!Array.isArray(result.documents))throw Error('No se pudo consultar la base de esta tienda.');return (result.documents as Doc[]).filter(isReceivingBase).sort((a,b)=>b.modified_at.localeCompare(a.modified_at));};
   (async()=>{try{
    let docs=await list();
    if(!docs.length&&admin){setPhase('Sincronizando la base que está en Dropbox…');let cursor:string|null=null;do{signal.throwIfAborted();const result=await apiRef.current('sync',{method:'POST',body:JSON.stringify({cursor}),signal});cursor=result.cursor||null;}while(cursor);docs=await list();}
-   if(!docs.length)throw Error(admin?'No hay una base de recepción para esta tienda. Coloca el XLSX en su carpeta Listados con un nombre que comience por “Listado códigos x gondola” y pulsa Actualizar base.':'La base de recepción de esta tienda todavía no está disponible. Pide al administrador que la active.');
-   const doc=docs[0];
+   if(!docs.length)throw Error(admin?'No hay una base de recepción para esta tienda. Coloca el XLSX en su carpeta Listados con un nombre que comience por “Listado códigos x gondola” y pulsa Actualizar base.':canCreate?'No hay una base de recepción. Usa Subir nueva base para cargar el Excel.':'La base de recepción de esta tienda todavía no está disponible. Pide al administrador que la active.');
+   const doc=docs[0];if(active)setDocument(doc);
    if(admin&&!doc.published){setPhase('Activando la base para los usuarios autorizados de esta tienda…');await apiRef.current('documents/'+doc.id,{method:'PATCH',body:JSON.stringify({published:true}),signal});doc.published=true;}
    if(cached.current?.store===store.id&&cached.current.document.id===doc.id&&cached.current.document.modified_at===doc.modified_at&&cached.current.document.revision===doc.revision){if(active){setIndex(cached.current.index);setDocument(doc);if(retained)setMatch(findReceivingProduct(cached.current.index,retained));setPhase('');}return;}
    setPhase('Descargando la base privada desde Dropbox…');const link=await apiRef.current('documents/'+doc.id+'/delivery',{method:'POST',signal});if(typeof link.url!=='string')throw Error('No se pudo abrir la base de recepción.');
@@ -59,27 +60,29 @@ export default function Receiving({api,admin,visible,stores,store,onStore,previe
  useEffect(()=>{
   if(!visible||!store||preview||!liveDocuments)return;let active=true;
   const stop=startDocumentWatch(async()=>{
-   if(current.current.uploading)return;const result=await apiRef.current('documents?store='+encodeURIComponent(store.id));if(!active)return;
+   if(current.current.uploading)return;const result=await apiRef.current('documents?scope=receiving&store='+encodeURIComponent(store.id));if(!active)return;
    const next=(result.documents as Doc[]).filter(isReceivingBase).sort((a,b)=>b.modified_at.localeCompare(a.modified_at))[0],old=current.current.document;
    setWatchError('');if((old&&!next)||(next&&(!old||old.id!==next.id||old.revision!==next.revision||old.modified_at!==next.modified_at))){retainedQuery.current=current.current.query;cached.current=null;setReload(n=>n+1);setMessage('La base cambió. Se actualizó la información de ubicación.');}
   },()=>{setWatchError('No se pudo verificar la versión de la base. Revisa tu conexión antes de clasificar mercancía.');});return()=>{active=false;stop();};
  },[visible,store?.id,preview,liveDocuments]);
  async function uploadBase(file?:File){
-  if(!file||!store||!admin||uploading)return;setError('');setMessage('');setUploading(true);setUploadProgress(0);
+  if(!file||!store||uploading||!(document?canEdit:canCreate))return;setError('');setMessage('');setUploading(true);setUploadProgress(0);
   try{
    if(!/\.xlsx$/i.test(file.name)||!file.size||file.size>20000000)throw Error('Selecciona un Excel XLSX de hasta 20 MB.');
    const status=await apiRef.current('status');if(status.features?.replaceReceivingBase!==true)throw Error('Falta activar la actualización de la API para reemplazar la base con seguridad.');
    setMessage('Validando columnas, productos y códigos de barras…');const controller=new AbortController();const checked=await readBase(await file.arrayBuffer(),controller.signal,s=>setMessage(s));
-   const result=await apiRef.current('documents?store='+encodeURIComponent(store.id));const target=(result.documents as Doc[]).filter(isReceivingBase).sort((a,b)=>b.modified_at.localeCompare(a.modified_at))[0];
+   const result=await apiRef.current('documents?scope=receiving&store='+encodeURIComponent(store.id));const target=(result.documents as Doc[]).filter(isReceivingBase).sort((a,b)=>b.modified_at.localeCompare(a.modified_at))[0];
+   if(target?!canEdit:!canCreate)throw Error('No tienes permiso para '+(target?'reemplazar':'crear')+' la base.');
    if(target&&!target.revision)throw Error('No se pudo verificar la versión actual. Actualiza la base e intenta de nuevo.');
    const filename=target?.filename||'Base recepción.xlsx';
-   const {ticket}=await apiRef.current('upload/start',{method:'POST',body:JSON.stringify({filename,category:'Listados',store_id:store.id,...(target?{replace_document:target.id,replace_revision:target.revision}:{})})});
+   const {ticket}=await apiRef.current('upload/start',{method:'POST',body:JSON.stringify({scope:'receiving',filename,category:'Listados',store_id:store.id,...(target?{replace_document:target.id,replace_revision:target.revision}:{})})});
    setMessage('Subiendo la nueva base a Dropbox…');let offset=0;
    while(offset<file.size){const chunk=file.slice(offset,offset+2*1024*1024);await apiRef.current('upload/chunk',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Upload-Ticket':ticket,'X-Upload-Offset':String(offset)},body:chunk});offset+=chunk.size;setUploadProgress(Math.round(offset/file.size*100));}
    await apiRef.current('upload/finish',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Upload-Ticket':ticket,'X-Upload-Offset':String(offset)},body:new Uint8Array()});
    cached.current=null;retainedQuery.current=query;setReload(n=>n+1);announceDocumentChange();setMessage('Base actualizada: '+checked.stats.products.toLocaleString('es-MX')+' productos.');
   }catch(e){setError((e as Error).message);setMessage('');}finally{setUploading(false);if(fileInput.current)fileInput.current.value='';}
  }
+ async function deleteBase(){if(!canDelete||!store||!document?.revision||uploading)return;const confirmed=window.prompt('Para eliminar esta base de Dropbox, escribe su nombre exacto: '+document.filename);if(confirmed!==document.filename)return;setUploading(true);setError('');setMessage('');try{await apiRef.current('documents/'+document.id,{method:'DELETE',body:JSON.stringify({scope:'receiving',confirm_filename:confirmed,revision:document.revision})});cached.current=null;setDocument(null);setIndex(null);setMatch(null);setRecent([]);announceDocumentChange();setReload(n=>n+1);setMessage('Base de ubicación eliminada.');}catch(e){setError((e as Error).message);}finally{setUploading(false);}}
  useEffect(()=>{if(visible&&index)input.current?.focus();},[visible,index]);
  function lookup(value=query){
   if(!index||uploading||watchError)return;const normalized=normalizeReceivingInput(value);if(!normalized)return;
@@ -91,7 +94,7 @@ export default function Receiving({api,admin,visible,stores,store,onStore,previe
  const product=match?.kind==='found'?match.product:null,planned=product?isProductPlanned(product):false;
  const locationValues=(field:'family'|'aisle')=>product?[...new Set(product.locations.map(l=>l[field]).filter(v=>!isUnplanned(v)))].join(' · '):'';
  return <section className="rx-workspace" aria-label="Ubicación de mercancía">
-  <div className="rx-toolbar"><label className="rx-store-label"><FolderOpen size={17}/> Tienda<select aria-label="Tienda de ubicación de mercancía" disabled={uploading} value={stores.some(s=>s.id===store?.id)?store!.id:''} onChange={e=>onStore(stores.find(s=>s.id===e.target.value)||null)}><option value="">Selecciona una tienda</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><div className="rx-toolbar-actions">{admin&&<><input ref={fileInput} type="file" accept=".xlsx" hidden onChange={e=>void uploadBase(e.target.files?.[0])}/><button type="button" className="primary" disabled={!store||!!phase||uploading||preview||!replaceBase} title={!replaceBase?'Falta activar la actualización de la API':undefined} onClick={()=>fileInput.current?.click()}><Upload size={16}/>{uploading?'Subiendo '+uploadProgress+'%':'Subir nueva base'}</button></>}<button type="button" className="secondary" disabled={!store||!!phase||preview||uploading} onClick={()=>{cached.current=null;setReload(n=>n+1);}}><RefreshCw size={16}/>Actualizar base</button></div></div>
+  <div className="rx-toolbar"><label className="rx-store-label"><FolderOpen size={17}/> Tienda<select aria-label="Tienda de ubicación de mercancía" disabled={uploading} value={stores.some(s=>s.id===store?.id)?store!.id:''} onChange={e=>onStore(stores.find(s=>s.id===e.target.value)||null)}><option value="">Selecciona una tienda</option>{stores.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><div className="rx-toolbar-actions">{(document?canEdit:canCreate)&&<><input ref={fileInput} type="file" accept=".xlsx" hidden onChange={e=>void uploadBase(e.target.files?.[0])}/><button type="button" className="primary" disabled={!store||!!phase||uploading||preview||!replaceBase} title={!replaceBase?'Falta activar la actualización de la API':undefined} onClick={()=>fileInput.current?.click()}><Upload size={16}/>{uploading?'Subiendo '+uploadProgress+'%':(document?'Reemplazar base':'Subir nueva base')}</button></>}{canDelete&&document&&<button type="button" className="secondary" disabled={uploading||!!phase||!document.revision||preview} onClick={()=>void deleteBase()}>Eliminar base</button>}<button type="button" className="secondary" disabled={!store||!!phase||preview||uploading} onClick={()=>{cached.current=null;setReload(n=>n+1);}}><RefreshCw size={16}/>Actualizar base</button></div></div>
   {message&&<p className="rx-note" role="status">{message}</p>}
   {watchError&&<div className="rx-alert" role="alert">{watchError}</div>}
   {liveDocuments&&<small className="rx-auto-status">Actualización automática activa · se comprueban cambios cada 20 segundos y al volver a esta pantalla.</small>}
