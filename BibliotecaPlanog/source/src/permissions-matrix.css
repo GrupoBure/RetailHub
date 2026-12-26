@@ -1,0 +1,23 @@
+.modal.permission-modal {width:min(1000px,96vw)!important;max-width:1000px!important;max-height:92vh;overflow-y:auto;}
+.permission-editor {display:grid;gap:12px;min-width:0;}
+.permission-tabs {display:flex;gap:4px;border-bottom:1px solid #dce5e7;}
+.permission-tabs button {background:transparent;border:0;border-radius:6px 6px 0 0;padding:10px 14px;font-weight:600;color:#536d75;cursor:pointer;}
+.permission-tabs button.active {background:#e5f5ee;color:#087d53;border-bottom:3px solid #0da46d;}
+.permission-note {font-size:12px;color:#526b73;line-height:1.5;margin:0;}
+.permission-table-wrap {overflow-x:auto;border:1px solid #dce5e7;border-radius:10px;}
+.permission-table {width:100%;border-collapse:collapse;min-width:640px;font-size:13px;}
+.permission-table th,.permission-table td {padding:9px 10px;border-bottom:1px solid #e6edef;text-align:center;vertical-align:middle;}
+.permission-table thead th {background:#f1f6f7;color:#264c58;font-size:12px;white-space:nowrap;}
+.permission-table th:first-child{text-align:left;width:35%;}
+.permission-table tbody tr:nth-child(even){background:#f8fafb;}
+.permission-table tr:last-child td,.permission-table tr:last-child th {border-bottom:0;}
+.permission-table th small {display:block;color:#768b93;font-size:10px;font-weight:400;margin-top:2px;}
+.permission-table input[type=checkbox] {width:17px!important;height:17px!important;margin:0!important;min-height:0;accent-color:#0ca36d;cursor:pointer;vertical-align:middle;}
+.permission-table input:disabled {cursor:default;opacity:.5;}
+.permission-na {color:#9aabb0;}
+.permission-scope-link{border:0;background:transparent;color:#087d53;font-size:11px;text-decoration:underline;cursor:pointer;}
+.permission-scope{display:grid;gap:10px;}
+.permission-scope details{border:1px solid #dce5e7;border-radius:8px;padding:10px;}
+.permission-scope summary{font-weight:600;cursor:pointer;padding:6px;}
+.permission-scope fieldset{margin:8px 0 0;}
+@media(max-width:600px){.modal.permission-modal{width:96vw!important;padding:16px!important;}.permission-tabs button{font-size:12px;padding:9px 8px;}}

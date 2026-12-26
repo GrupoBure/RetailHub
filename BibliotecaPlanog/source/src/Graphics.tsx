@@ -65,7 +65,7 @@ function defaultReverse(g:Graphic,items:Graphic[]){
 const faceName=(g:Graphic)=>/^bienvenidoentrada\./i.test(g.name)?'Bienvenida':/^graciasentrada\./i.test(g.name)?'Despedida':graphicName(g);
 const hasDimensions=(s?:GraphicSpec)=>!!s&&s[2]!=null&&s[3]!=null;
 
-type GraphicsProps={api:Api;canManage:boolean;isAdmin?:boolean;requestUpload?:boolean;onUploadOpened?:()=>void};
+type GraphicsProps={api:Api;canDownload?:boolean;canManage:boolean;isAdmin?:boolean;requestUpload?:boolean;onUploadOpened?:()=>void};
 const createFolderOption='/crear-carpeta';
 export default function Graphics(props:GraphicsProps){
  const [deliveries,setDeliveries]=useState(false);
@@ -79,7 +79,7 @@ export default function Graphics(props:GraphicsProps){
  </>;
 }
 
-function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUploadOpened}:GraphicsProps){
+function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUpload=false,onUploadOpened}:GraphicsProps){
  const [folderDates,setFolderDates]=useState<Record<string,string>>({});
  const [newFolderName,setNewFolderName]=useState<string|null>(null);
  const [realFolders,setRealFolders]=useState<string[]>([]),[uploadOpen,setUploadOpen]=useState(false),[uploadFolder,setUploadFolder]=useState(''),[uploadFile,setUploadFile]=useState<File|null>(null),[assetBusy,setAssetBusy]=useState(false),[assetProgress,setAssetProgress]=useState(0),[assetMessage,setAssetMessage]=useState(''),[assetError,setAssetError]=useState(''),[pendingDelete,setPendingDelete]=useState(false);
@@ -140,7 +140,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
   dialog.current?.showModal();
   const isImage=/\.(jpe?g|png)$/i.test(selected.name);
   if(isImage||pdfPreview&&/\.pdf$/i.test(selected.name)){
-   ref.current(isImage?'graphics/preview':'graphics/delivery',{
+   ref.current(isImage?'graphics/preview':'graphics/delivery?preview=1',{
     method:'POST',body:JSON.stringify({id:selected.id,revision:selected.revision,detail:true}),signal:c.signal
    }).then(({url})=>{if(!c.signal.aborted)setLink({url:url||''});})
      .catch(e=>{if(!c.signal.aborted)setFileError(e.message);});
@@ -230,7 +230,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  }
  const [downloading,setDownloading]=useState(false);
  async function downloadOriginal(x:Graphic){
-  if(downloading)return;
+  if(!canDownload||downloading)return;
   setDownloadNotice('');setDownloading(true);
   try{
    saveDropboxFile(await (await originalResponse(x)).blob(),x.name);
@@ -240,7 +240,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  }
  const [downloadNotice,setDownloadNotice]=useState('');
  async function downloadGraphics(group?:string,label?:string){
-  if(batchBusy||!enabledGraphicDownloads(items,group).length)return;
+  if(!canDownload||batchBusy||!enabledGraphicDownloads(items,group).length)return;
   let files:Graphic[]=[];
   const picker=(window as any).showDirectoryPicker;if(!picker){setBatch('Abre este portal en Chrome o Edge de escritorio para descargar los originales a una carpeta.');return;}
   setDownloadNotice('');setBatchBusy(true);let done=0;
@@ -316,7 +316,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  {!(canManage&&uploadOpen)&&<div className="graphics-upload-toolbar">
   {canManage&&<button type="button" className="secondary small" disabled={assetBusy||loading} onClick={()=>{setAssetError('');refreshGraphics().catch(e=>setAssetError(e.message));}}><RefreshCw size={16}/> Actualizar gráficos</button>}
   {isAdmin&&<><input ref={importInput} hidden type="file" accept=".xlsx" onChange={e=>{void readImport(e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>importInput.current?.click()}><Upload size={16}/> Importar Excel</button><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>void resetQuantities()}><RefreshCw size={16}/> Reiniciar cantidades a 0</button></>}
-  <button type="button" className="secondary small" disabled={batchBusy||assetBusy||!enabledGraphicDownloads(items).length} title="Descarga solo gráficos con cantidad a imprimir mayor a 0, aunque haya filtros activos" onClick={()=>void downloadGraphics()}><Download size={16}/> Descargar todos los habilitados</button>
+  <button type="button" className="secondary small" disabled={!canDownload||batchBusy||assetBusy||!enabledGraphicDownloads(items).length} title="Descarga solo gráficos con cantidad a imprimir mayor a 0, aunque haya filtros activos" onClick={()=>void downloadGraphics()}><Download size={16}/> Descargar todos los habilitados</button>
  </div>}
  {bulkMessage&&<p role="status">{bulkMessage}</p>}{bulkError&&<p className="error-banner" role="alert">{bulkError}</p>}
  {isAdmin&&importRows&&<section className="ex-notes" style={{padding:16,margin:'12px 0',borderRadius:12}}>
@@ -385,7 +385,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  {!loading&&!error&&!invalidDates&&!visibleGroups.length&&<p>{!isAdmin&&!items.length?'No hay gráficos con cantidad a imprimir asignada.':'No hay familias ni gráficos que coincidan con la búsqueda.'}</p>}
  {visibleGroups.map(g=>{const entries=shown.filter(x=>groupOf(x)===g),measures=[...new Set(entries.map(measureLabel))];
   const updated=updates.get(g);
-  return <section key={g} className="ex-notes"><h2>{groupName(g)} <small>({entries.length})</small>{updated&&<> <small>· Última actualización {graphicDate.format(new Date(updated))}</small></>}</h2><button className="secondary" disabled={batchBusy||assetBusy||!enabledGraphicDownloads(items,g).length} title="Descarga solo los gráficos habilitados de esta familia" aria-label={"Descargar familia "+groupName(g)} onClick={()=>void downloadGraphics(g,groupName(g))}><Download size={17}/> Descargar familia</button>{canManage&&<button className="secondary" disabled={groupBusy||assetBusy} onClick={()=>changeGroup(g)}>Renombrar familia</button>}{isAdmin&&realFolders.includes(g)&&<button className="secondary" disabled={assetBusy||batchBusy} onClick={()=>void reviewFolderDelete(g)}><Trash2 size={16}/> Eliminar carpeta</button>}{!entries.length&&<p>{!catalogItems.some(x=>groupOf(x)===g)?'Sin gráficos por ahora.':'No hay gráficos que coincidan en esta familia.'}</p>}{measures.map(measure=><div key={measure} className="graphics-measure-group"><h3>{measure}</h3><div className={gallery?'graphics-gallery-grid':'graphics-list-grid'}>{entries.filter(x=>measureLabel(x)===measure).map(x=><div key={x.id} style={{display:'flex',flexDirection:'column',gap:6}}><button style={{width:'100%',flex:1}} className="secondary graphic-catalog-card" onClick={()=>open(x)}>{gallery?<GraphicThumbnail id={x.id} revision={x.revision} name={x.name} api={api}/>:<Image size={22}/>}<strong>{catalogKey(x.folder)==='inf-abierto-cerrado'?'Abierto / Cerrado · dos caras':x.spec?.[0]||graphicName(x)}</strong>{x.spec?.[7]&&<small>Código: {x.spec[7]}</small>}{x.spec?.[6]&&<small>{x.spec[6]}</small>}<span>{specs(x)}</span><PrintQuantity quantity={x.spec?.[4]}/>{isAdmin&&<small>{x.unitPrice?'Precio unitario: '+priceMXN.format(x.unitPrice.amount):'Sin precio asignado'}</small>}</button>{canManage&&<button className="secondary" disabled={assetBusy||batchBusy||!x.revision} aria-label={"Eliminar gráfico "+graphicName(x)} onClick={()=>{open(x);setPendingDelete(true);}}><Trash2 size={15}/> Eliminar gráfico</button>}</div>)}</div></div>)}</section>;})}
+  return <section key={g} className="ex-notes"><h2>{groupName(g)} <small>({entries.length})</small>{updated&&<> <small>· Última actualización {graphicDate.format(new Date(updated))}</small></>}</h2><button className="secondary" disabled={!canDownload||batchBusy||assetBusy||!enabledGraphicDownloads(items,g).length} title="Descarga solo los gráficos habilitados de esta familia" aria-label={"Descargar familia "+groupName(g)} onClick={()=>void downloadGraphics(g,groupName(g))}><Download size={17}/> Descargar familia</button>{canManage&&<button className="secondary" disabled={groupBusy||assetBusy} onClick={()=>changeGroup(g)}>Renombrar familia</button>}{isAdmin&&realFolders.includes(g)&&<button className="secondary" disabled={assetBusy||batchBusy} onClick={()=>void reviewFolderDelete(g)}><Trash2 size={16}/> Eliminar carpeta</button>}{!entries.length&&<p>{!catalogItems.some(x=>groupOf(x)===g)?'Sin gráficos por ahora.':'No hay gráficos que coincidan en esta familia.'}</p>}{measures.map(measure=><div key={measure} className="graphics-measure-group"><h3>{measure}</h3><div className={gallery?'graphics-gallery-grid':'graphics-list-grid'}>{entries.filter(x=>measureLabel(x)===measure).map(x=><div key={x.id} style={{display:'flex',flexDirection:'column',gap:6}}><button style={{width:'100%',flex:1}} className="secondary graphic-catalog-card" onClick={()=>open(x)}>{gallery?<GraphicThumbnail id={x.id} revision={x.revision} name={x.name} api={api}/>:<Image size={22}/>}<strong>{catalogKey(x.folder)==='inf-abierto-cerrado'?'Abierto / Cerrado · dos caras':x.spec?.[0]||graphicName(x)}</strong>{x.spec?.[7]&&<small>Código: {x.spec[7]}</small>}{x.spec?.[6]&&<small>{x.spec[6]}</small>}<span>{specs(x)}</span><PrintQuantity quantity={x.spec?.[4]}/>{isAdmin&&<small>{x.unitPrice?'Precio unitario: '+priceMXN.format(x.unitPrice.amount):'Sin precio asignado'}</small>}</button>{canManage&&<button className="secondary" disabled={assetBusy||batchBusy||!x.revision} aria-label={"Eliminar gráfico "+graphicName(x)} onClick={()=>{open(x);setPendingDelete(true);}}><Trash2 size={15}/> Eliminar gráfico</button>}</div>)}</div></div>)}</section>;})}
  <dialog ref={dialog} onCancel={e=>{if(assetBusy)e.preventDefault();}} onClose={()=>{setSelected(null);setLink(null);}} style={{width:'min(1080px,94vw)',maxHeight:'92vh',border:'1px solid #cbdbe3',borderRadius:14,padding:0}}>{selected&&<article>
  <header style={{background:'#173952',color:'white',padding:'18px 24px',display:'flex',justifyContent:'space-between',alignItems:'center',gap:12}}><div><small style={{letterSpacing:2}}>GUÍA DE IMPRESIÓN</small><h2 style={{margin:'4px 0 0',color:'inherit',textTransform:'uppercase'}}>{groupName(groupOf(selected))}</h2></div><button className="secondary" aria-label="Cerrar" disabled={assetBusy} onClick={()=>dialog.current?.close()}><X size={18}/></button></header>
  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,300px),1fr))',gap:24,padding:24}}>
@@ -402,7 +402,7 @@ function GraphicsCatalog({api,canManage,isAdmin=false,requestUpload=false,onUplo
  <dt>Última actualización</dt><dd>{latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)?graphicDate.format(new Date(latestDate(selected.editedAt,selected.modifiedAt,selected.uploadedAt)!)):'Sin fecha registrada'}</dd></dl>
  {downloadNotice&&<p role="status">{downloadNotice}</p>}
  {isAdmin&&<UnitPriceEditor key={selected.id} graphic={selected} api={api} onSaved={unitPrice=>{setItems(list=>list.map(x=>x.id===selected.id?{...x,unitPrice}:x));setSelected(x=>x?.id===selected.id?{...x,unitPrice}:x);}}/>}<div style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10}}><PrintQuantity quantity={selected.spec?.[4]}/>
- <button className="primary" disabled={downloading} onClick={()=>void downloadOriginal(selected)}><Download size={17}/> {downloading?'Descargando…':'Descargar original'}</button></div></section>
+ <button className="primary" disabled={!canDownload||downloading} onClick={()=>void downloadOriginal(selected)}><Download size={17}/> {downloading?'Descargando…':'Descargar original'}</button></div></section>
  </div></article>}</dialog>
  </section>;
 }
