@@ -1,6 +1,6 @@
 import {fetchDropboxFile,saveDropboxFile} from './dropboxDelivery';
 import {exhibitFamily,EXHIBIT_FAMILIES} from './exhibit-family';
-import {collectFamilyExhibits,runFamilyExports} from './exhibit-family-export';
+import {collectFamilyExhibits,runFamilyExports,saveFamilyExportFile} from './exhibit-family-export';
 import {runExhibitBatch} from './exhibit-batch';
 import type {BatchRow} from './exhibit-batch';
 import {EXHIBIT_IMAGE_LIMIT,exhibitImageRequest} from './exhibit-image-transfer';
@@ -140,17 +140,18 @@ export default function Exhibitors({api,admin,editStoreIds=[],visible,available,
   await act(async()=>{
    const controller=new AbortController(),signal=controller.signal;familyController.current=controller;
    const storeId=store,storeQuery=encodeURIComponent(storeId),withMount=mountExport;
-   let directFolder:FileSystemDirectoryHandle|null=null;
+   let directFolder:FileSystemDirectoryHandle|null=null,folderSaved=0,browserRequested=0;const fallbackFiles:string[]=[];let folderUnavailable=false;
    const picker=(window as Window & {showDirectoryPicker?:(options:{mode:'readwrite'})=>Promise<FileSystemDirectoryHandle>}).showDirectoryPicker;
    try{
     setFamilyProgress('Preparando los Excel individuales de '+family+'…');
     // The directory picker must be called directly by the user click, before network requests.
-    const root=picker?await picker.call(window,{mode:'readwrite'}):null;
+    let root:FileSystemDirectoryHandle|null=null;
+    try{root=picker?await picker.call(window,{mode:'readwrite'}):null;}catch(e){if((e as Error).name==='AbortError')throw e;folderUnavailable=true;}
     signal.throwIfAborted();
     setFamilyProgress('Consultando todos los exhibidores de '+family+'…');
     const rows=await collectFamilyExhibits<Summary>(family,exhibitFamily,cursor=>apiRef.current('exhibitors?store='+storeQuery+(cursor?'&cursor='+encodeURIComponent(cursor):''),{signal}),signal);
     if(!rows.length){setNotice('No hay exhibidores disponibles en esta familia.');return;}
-    if(root){const clean=family.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[. ]+$/,'').slice(0,100)||'Exhibidores';directFolder=await root.getDirectoryHandle('Retail Hub - '+clean+' - '+new Date().toISOString().replace(/[:.]/g,'-'),{create:true});}
+    if(root){const clean=family.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').replace(/[. ]+$/,'').slice(0,100)||'Exhibidores';try{directFolder=await root.getDirectoryHandle('Retail Hub - '+clean+' - '+new Date().toISOString().replace(/[:.]/g,'-'),{create:true});}catch(e){if((e as Error).name==='AbortError')throw e;folderUnavailable=true;}}
     const result=await runFamilyExports(rows,async row=>{
      const base='exhibitors/'+encodeURIComponent(row.id);
      // Read the latest saved exhibit with the same endpoints and workbook functions as individual export.
@@ -170,11 +171,17 @@ export default function Exhibitors({api,admin,editStoreIds=[],visible,available,
      return {name:exhibitExcelFilename(data.name),blob:new Blob([book.buffer as ArrayBuffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})};
     },async(name,blob)=>{
      signal.throwIfAborted();
-     if(directFolder){const file=await directFolder.getFileHandle(name,{create:true});const stream=await file.createWritable();try{await stream.write(blob);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}}
-     else saveDropboxFile(blob,name);
+     const folder=directFolder;
+     const result=await saveFamilyExportFile(name,blob,folder?async(fileName,contents)=>{
+      const file=await folder.getFileHandle(fileName,{create:true});
+      const stream=await file.createWritable();
+      try{await stream.write(contents);await stream.close();}catch(e){await stream.abort().catch(()=>{});throw e;}
+     }:null,(fileName,contents)=>saveDropboxFile(contents,fileName),signal);
+     if(result==='folder')folderSaved++;else{browserRequested++;if(result==='browser-fallback')fallbackFiles.push(name);}
     },(done,total,name)=>setFamilyProgress('Excel '+(done+1)+' de '+total+' · '+name),signal);
-    const count=directFolder?result.done+' Excel guardados en la carpeta seleccionada':result.done+' descargas solicitadas al navegador (permite descargas múltiples si lo solicita)';
-    setNotice((result.cancelled?'Exportación detenida. ':'')+count+'.'+(result.skipped.length?' Sin artículos: '+result.skipped.join(', ')+'.':'')+(result.failed.length?' No se exportaron '+result.failed.length+' exhibidores.':''));
+    const count=[folderSaved?folderSaved+' Excel guardados en la carpeta seleccionada':'',browserRequested?browserRequested+' descargas individuales solicitadas al navegador':''].filter(Boolean).join(' · ')||'No se guardaron archivos';
+    const recovery=folderUnavailable?' La carpeta elegida no estuvo disponible; se usó la descarga habitual.':fallbackFiles.length?' La carpeta no aceptó '+fallbackFiles.length+' archivo(s); se enviaron a las descargas habituales: '+fallbackFiles.join(', ')+'.':'';
+    setNotice((result.cancelled?'Exportación detenida. ':'')+count+'.'+recovery+(browserRequested?' Permite descargas múltiples si el navegador lo solicita.':'')+(result.skipped.length?' Sin artículos: '+result.skipped.join(', ')+'.':'')+(result.failed.length?' No se exportaron '+result.failed.length+' exhibidores.':''));
     if(result.failed.length)setError(result.failed.map(f=>f.name+': '+f.reason).join(' · '));
    }catch(e){if((e as Error).name==='AbortError'||signal.aborted)setNotice('Descarga cancelada.');else throw e;}
    finally{familyController.current=null;setFamilyProgress('');}

@@ -32,3 +32,14 @@ export async function runFamilyExports<T extends FamilyExportEntry>(entries:T[],
  }
  return {done,skipped,failed,cancelled:signal?.aborted===true};
 }
+
+// Local directory handles can become unavailable (e.g. a cloud-synced directory).
+// Reuse the already-generated workbook; never repeat the request or silently omit it.
+export async function saveFamilyExportFile(name:string,blob:Blob,writeFolder:((name:string,blob:Blob)=>Promise<void>)|null,download:(name:string,blob:Blob)=>void,signal?:AbortSignal):Promise<'folder'|'browser'|'browser-fallback'>{
+ signal?.throwIfAborted();
+ if(writeFolder){
+  try{await writeFolder(name,blob);return 'folder';}
+  catch(e){signal?.throwIfAborted();if(e instanceof Error&&e.name==='AbortError')throw e;download(name,blob);return 'browser-fallback';}
+ }
+ download(name,blob);return 'browser';
+}
