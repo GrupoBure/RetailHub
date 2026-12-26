@@ -137,6 +137,7 @@ async function route(r:Request){
  const url=new URL(r.url),segments=url.pathname.split('/').filter(Boolean),at=segments.indexOf('retailhub-mail');const path=(at<0?segments:segments.slice(at+1)).join('/');
  if(r.method==='OPTIONS')return new Response(null,{status:204});
  const user=await caller(r);
+ if(user.app_metadata.role==='reader'&&user.app_metadata?.module_access?.mail===false){if(path==='me'&&r.method==='GET')return json({build:BUILD,cryptoReady:secret().length>=32,account:null});fail(403,'No tienes acceso al módulo de correo.');}
  if(user.app_metadata.role==='viewer'){
   if(path==='me'&&r.method==='GET')return json({build:BUILD,cryptoReady:secret().length>=32,account:null});
   fail(403,'Esta cuenta no tiene un buzón asignado.');

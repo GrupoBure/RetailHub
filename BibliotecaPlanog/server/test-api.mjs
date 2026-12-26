@@ -460,6 +460,17 @@ await check('module grants reject invalid shape and keep unrelated modules',asyn
  const old={receiving:{view:true,create:false,edit:false,delete:false}};
  assert.deepEqual(apiModule.validateModuleGrants({dashboard:grant},old).receiving,old.receiving);
 });
+await check('matrix switches never grant resource access and block modules and downloads independently',async()=>{
+ const u={app_metadata:{role:'reader',module_access:{graphics:false,accessories:false},module_downloads:{library:false},module_permissions:{accessories:{view:true,create:true,edit:true,delete:true}}}};
+ assert.equal(apiModule.moduleEnabled(u,'graphics'),false);
+ assert.equal(apiModule.modulePermission(u,'accessories','create'),false);
+ assert.equal(apiModule.moduleDownload(u,'library'),false);
+ assert.equal(apiModule.moduleEnabled(u,'library'),true);
+ assert.equal(apiModule.moduleDownload({app_metadata:{role:'admin',module_downloads:{library:false}}},'library'),true);
+ assert.deepEqual(apiModule.validateModuleSwitches({graphics:false},['graphics','library'],{library:true}),{graphics:false,library:true});
+ assert.throws(()=>apiModule.validateModuleSwitches({fake:true},['graphics']));
+ assert.throws(()=>apiModule.validateModuleSwitches({graphics:'false'},['graphics']));
+});
 // Reusable snapshots: save a sanitized server-side copy and apply independently.
 let savedTemplateId;
 const sourceTasks=[item({status:'Terminado',owner:'Original',notes:'Privado',due:'2026-12-02'}),item({id:childId,parent_id:taskId,title:'Validar PDF',status:'No aplica',owner:'Responsable',notes:'Nota',due:'2026-11-02'})];
