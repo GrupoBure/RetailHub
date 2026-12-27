@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,ZoomIn,ZoomOut,RotateCcw,LoaderCircle} from 'lucide-react';
 import type {PDFDocumentProxy,RenderTask} from 'pdfjs-dist';
 import './mobile-planogram.css';
@@ -34,7 +34,7 @@ function PdfPage({doc,num,width,defaultRatio,active}:{doc:PDFDocumentProxy;num:n
 
 export default function MobilePlanogramViewer({url}:{url:string}){
  const [pdf,setPdf]=useState<PDFDocumentProxy|null>(null),[ratio,setRatio]=useState(1.3),[error,setError]=useState(''),[attempt,setAttempt]=useState(0),[width,setWidth]=useState(0),[zoom,setZoom]=useState(1),[current,setCurrent]=useState(1),[pageInput,setPageInput]=useState('1'),[visible,setVisible]=useState<Set<number>>(new Set([1]));
- const scroller=useRef<HTMLDivElement>(null),raf=useRef(0),currentRef=useRef(1);
+ const scroller=useRef<HTMLDivElement>(null),raf=useRef(0),currentRef=useRef(1),widthRef=useRef(0),resizeAnchor=useRef<{page:number;relative:number}|null>(null);
  useEffect(()=>{
   let cancelled=false,loading:ReturnType<typeof import('pdfjs-dist').getDocument>|undefined;
   setPdf(null);setError('');setCurrent(1);currentRef.current=1;setPageInput('1');setZoom(1);setVisible(new Set([1]));
@@ -43,7 +43,8 @@ export default function MobilePlanogramViewer({url}:{url:string}){
   })().catch(()=>{if(!cancelled)setError('No se pudo abrir el PDF. Comprueba tu conexión o vuelve a intentarlo.');});
   return()=>{cancelled=true;if(loading)void loading.destroy().catch(()=>{});};
  },[url,attempt]);
- useEffect(()=>{const el=scroller.current;if(!el||!pdf)return;const measure=()=>setWidth(Math.max(1,el.clientWidth-20));measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect();},[pdf]);
+ useEffect(()=>{const el=scroller.current;if(!el||!pdf)return;const measure=()=>{const next=Math.max(1,el.clientWidth-20);if(next===widthRef.current)return;const page=currentRef.current,node=el.querySelector<HTMLElement>('[data-page="'+page+'"]');if(widthRef.current&&node)resizeAnchor.current={page,relative:Math.max(0,(el.scrollTop-node.offsetTop)/Math.max(1,node.offsetHeight))};widthRef.current=next;setWidth(next);};measure();const observer=new ResizeObserver(measure);observer.observe(el);return()=>observer.disconnect();},[pdf]);
+ useLayoutEffect(()=>{const anchor=resizeAnchor.current,el=scroller.current;if(!anchor||!el)return;resizeAnchor.current=null;const node=el.querySelector<HTMLElement>('[data-page="'+anchor.page+'"]');if(node)el.scrollTop=Math.max(0,node.offsetTop+anchor.relative*node.offsetHeight-8);},[width]);
  useEffect(()=>{const root=scroller.current;if(!root||!pdf||!width)return;
   const observer=new IntersectionObserver(entries=>{setVisible(previous=>{const next=new Set(previous);for(const entry of entries){const n=Number((entry.target as HTMLElement).dataset.page);if(entry.isIntersecting)next.add(n);else next.delete(n);}return next;});},{root,rootMargin:'480px 0px',threshold:0});
   root.querySelectorAll('[data-page]').forEach(el=>observer.observe(el));return()=>observer.disconnect();
