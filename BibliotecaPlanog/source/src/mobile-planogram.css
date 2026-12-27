@@ -20,3 +20,31 @@
 
 .pdf-document-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;padding:6px 0;border-bottom:1px solid #e1e9ed}.pdf-document-nav .secondary{min-height:34px;white-space:nowrap;gap:4px;padding:5px 9px}.pdf-doc-position{flex:1;min-width:0;display:grid;gap:2px;text-align:center;color:#294d60}.pdf-doc-position b{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.pdf-doc-position small{font-size:11px;font-weight:600}.pdf-fullscreen .pdf-doc-position b{display:block}.pdf-fullscreen .pdf-document-nav{padding:4px 0}
 @media(max-width:600px),(pointer:coarse){.pdf-document-nav .secondary{min-height:38px;font-size:11px;padding:4px 6px}.pdf-doc-position small{font-size:10px}}
+
+/* Immersive PDF reader: one canvas viewport across desktop and phones. */
+.modal.viewer-modal.pdf-fullscreen.pdf-content-ready{padding:0!important;border-radius:0;overflow:hidden;background:#e2e9ec}
+.pdf-fullscreen.pdf-content-ready .viewer-heading,.pdf-fullscreen.pdf-content-ready .viewer-toolbar,.pdf-fullscreen.pdf-content-ready .pdf-document-nav,.pdf-fullscreen.pdf-content-ready>.close{display:none}
+.pdf-fullscreen .mpdf-viewer.mpdf-immersive{position:relative;padding:0;gap:0;flex:1;min-height:0;overflow:hidden}
+.mpdf-immersive .mpdf-scroll{padding:0;border-radius:0;background:#e2e9ec;scrollbar-width:thin}
+.mpdf-immersive .mpdf-page{margin:0 auto 4px;box-shadow:none}
+.mpdf-immersive .mpdf-page-number{opacity:.65}
+.mpdf-floating-tools{position:absolute;top:max(5px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 12px - env(safe-area-inset-left) - env(safe-area-inset-right));display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:5px;padding:5px;border:1px solid #cbd9df;border-radius:10px;background:rgba(255,255,255,.97);box-shadow:0 3px 16px #183b5030;z-index:10}
+.mpdf-floating-tools .secondary,.mpdf-reveal-tools .secondary{min-height:34px;min-width:34px;padding:5px 7px;justify-content:center;gap:3px;font-size:12px;white-space:nowrap}
+.mpdf-file-controls,.mpdf-extra{display:flex;align-items:center;justify-content:center;gap:4px}
+.mpdf-file-controls,.mpdf-floating-tools .mpdf-pagination{border-right:1px solid #dbe4e7;padding-right:5px}
+.mpdf-file-title{min-width:0;max-width:180px;display:grid;gap:1px;text-align:center;color:#294d60}
+.mpdf-file-title b{font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mpdf-file-title small{font-size:10px;white-space:nowrap}
+.mpdf-immersive .mpdf-page-label{display:none}
+.modal .mpdf-floating-tools .mpdf-pagination label input{width:45px;min-height:34px;margin:0}
+.mpdf-reveal-tools{position:absolute;right:max(5px,env(safe-area-inset-right));top:max(5px,env(safe-area-inset-top));z-index:10;display:flex;gap:3px;padding:3px;background:rgba(255,255,255,.94);border-radius:8px;box-shadow:0 2px 8px #183b5020}
+.mpdf-fit-active.secondary{background:#e3f4ec;border-color:#83c3a4;color:#08794f;font-weight:700}
+@media(max-width:600px),(pointer:coarse){
+ .mpdf-floating-tools{gap:4px;padding:4px;max-width:calc(100% - 8px - env(safe-area-inset-left) - env(safe-area-inset-right))}
+ .mpdf-floating-tools .secondary,.mpdf-reveal-tools .secondary{min-height:36px;min-width:34px;padding:4px 6px;font-size:11px}
+ .mpdf-floating-tools .mpdf-pagination{flex:0 0 auto}
+ .mpdf-floating-tools .mpdf-file-title{max-width:125px}
+ .mpdf-floating-tools .mpdf-file-controls button span{display:none}
+ .modal .mpdf-floating-tools .mpdf-pagination label input{width:36px}
+}
+@media(orientation:landscape) and (pointer:coarse){.mpdf-floating-tools .mpdf-file-title{max-width:110px}.mpdf-floating-tools .secondary{min-height:32px}.mpdf-floating-tools{gap:3px}}
