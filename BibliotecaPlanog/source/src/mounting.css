@@ -49,3 +49,5 @@
 .mt-zone.mt-group-unavailable:not(.mt-group-picked){opacity:.35;cursor:not-allowed}
 .mt-zone-list button.mt-group-picked-list{box-shadow:inset 3px 0 #0ca86d;background:#e2f5e9}
 .mt-zone-list button:disabled{opacity:.45;cursor:not-allowed}
+
+.mt-group-toolbar{padding:10px 14px;background:#f4f9f6;border-bottom:1px solid #dce8e0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.mt-group-toolbar>b{font-size:13px;color:#215743}.mt-group-toolbar>div{display:flex;gap:7px;flex-wrap:wrap;align-items:center}.mt-group-toolbar button{white-space:nowrap;font-size:12px;min-height:36px}.mt-group-mode.mt-group-mode-all{display:flex;flex-wrap:wrap}.mt-group-mode-all>button{flex:1;min-width:65px}

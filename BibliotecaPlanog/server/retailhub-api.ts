@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'mount-group-evidence-v1';
+const API_BUILD = 'mount-group-all-actions-v2';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -1543,20 +1543,21 @@ async function mountingRoutes(r:Request,p:string[],user:any){
  const rec=await mountRead(root,p[1]);
  if(groupRoute){
   if(method!=='POST'||rec.data.workflow!==MOUNT_WORKFLOW)throw new PortalError(409,'Este plano no admite acciones grupales.');
-  const index=Number(p[3]),action=p[4],worker=action==='submit',supervisor=action==='approve'||action==='adjust';
+  const index=Number(p[3]),action=p[4],worker=action==='submit',reopen=action==='reopen',supervisor=action==='approve'||action==='adjust'||reopen;
   if(!Number.isInteger(index)||index<0||index>2||String(index)!==p[3]||!worker&&!supervisor)throw new PortalError(404,'Acción grupal no disponible.');
   if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
   const b=await bodyJSON(r,150000),note=typeof b.note==='string'?b.note.trim():'';
-  if(note.length>1500||action==='adjust'&&!note)throw new PortalError(400,'Escribe el motivo del ajuste (máximo 1500 caracteres).');
+  if(note.length>1500||(action==='adjust'||reopen)&&!note)throw new PortalError(400,'Escribe el motivo del ajuste o reapertura (máximo 1500 caracteres).');
   if(!Array.isArray(b.targets)||b.targets.length<2||b.targets.length>1000)throw new PortalError(400,'Selecciona de 2 a 1,000 góndolas.');
   const seen=new Set<string>(),targets:{zone:MountZone;events:MountStep}[]=[];
   for(const t of b.targets){
    if(!t||typeof t.id!=='string'||seen.has(t.id)||!Number.isSafeInteger(t.stageVersion))throw new PortalError(400,'La selección tiene góndolas duplicadas o no válidas.');
    seen.add(t.id);const zone=rec.data.zones.find(z=>z.id===t.id),events=zone?.steps?.[index];
-   if(!zone||!events||zone.stage!==index||events.length!==t.stageVersion)throw new PortalError(409,'Una góndola cambió de etapa o historial. Actualiza la selección antes de continuar.');
+   if(!zone||!events||(!reopen&&zone.stage!==index)||events.length!==t.stageVersion)throw new PortalError(409,'Una góndola cambió de etapa o historial. Actualiza la selección antes de continuar.');
+   if(reopen&&(!Array.isArray(t.stepVersions)||t.stepVersions.length!==3||zone.steps!.some((es,i)=>es.length!==t.stepVersions[i])))throw new PortalError(409,'Una etapa posterior cambió. Actualiza la selección antes de reabrir.');
    const status=stepStatus(events);
-   if(worker?!['pending','adjust','reopened'].includes(status):status!=='submitted')throw new PortalError(409,'La góndola '+zone.number+' no está disponible para esta acción.');
-   if(events.length>=500)throw new PortalError(413,'Una de las góndolas alcanzó su límite de historial.');
+   if(worker?!['pending','adjust','reopened'].includes(status):reopen?status!=='approved':status!=='submitted')throw new PortalError(409,'La góndola '+zone.number+' no está disponible para esta acción.');
+   if(events.length>=500||reopen&&zone.steps!.slice(index).some(es=>es.length>=500))throw new PortalError(413,'Una de las góndolas alcanzó su límite de historial.');
    targets.push({zone,events});
   }
   const photos:string[]=[];
@@ -1575,6 +1576,7 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   const event={at:new Date().toISOString(),by:String(safeUser(user).name||user.id).slice(0,100),userId:user.id,note};
   for(const {zone,events} of targets){
    if(worker)events.push({...event,kind:'submitted',photos:[...photos]});
+   else if(reopen){for(let i=index;i<3;i++)if(zone.steps![i].length)zone.steps![i].push({...event,kind:'reopened',note:i===index?note:'Reapertura por corrección de una etapa anterior: '+note.slice(0,1400)});}
    else events.push({...event,kind:action==='approve'?'approved':'adjust'});
    zone.stage=approvedStage(zone.steps!);
   }
