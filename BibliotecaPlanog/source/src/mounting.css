@@ -24,3 +24,28 @@
 @media(max-width:700px){.mt-summary .mt-pie{align-self:center}.mt-print-heading>.mt-print-progress{gap:5px}.mt-print-progress .mt-pie{width:65px;flex-basis:65px}.mt-print-progress .mt-pie svg{width:62px;height:62px}.mt-print-progress .mt-pie figcaption{font-size:8px}}
 @media print{.mt-print-progress .mt-pie{width:23mm;flex-basis:23mm}.mt-print-progress .mt-pie svg{width:21mm;height:21mm}.mt-pie svg,.mt-pie circle{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 .mt-evidence{display:grid;gap:9px;margin-top:14px}.mt-zone-progress{height:7px;border-radius:8px;background:#e2e8f0;overflow:hidden}.mt-zone-progress>div{height:100%;transition:width .2s}.mt-step{border:1px solid #dce4e8;border-radius:10px;overflow:hidden;background:#fff}.mt-step-heading{width:100%;display:flex;align-items:center;gap:10px;padding:10px;background:none;border:0;text-align:left;color:inherit;cursor:pointer}.mt-step-heading>span:nth-child(2){flex:1;display:grid;gap:3px}.mt-step-heading small{font-size:11px;color:#526675}.mt-step-number{width:26px;height:26px;display:grid;place-items:center;border-radius:50%;font-weight:700}.mt-step-locked .mt-step-heading{opacity:.7}.mt-step-content{display:grid;gap:9px;padding:10px;border-top:1px solid #e7ecef}.mt-step-content label{display:grid;gap:4px}.mt-step-content input,.mt-step-content textarea{width:100%;min-width:0}.mt-step-content small{overflow-wrap:anywhere}.mt-step-note{font-size:12px;background:#f4f6f8;border-radius:6px;padding:8px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.mt-step-note.mt-adjust{background:#fff2e5;color:#8b4200}.mt-photo-links,.mt-review-actions{display:flex;gap:6px;flex-wrap:wrap}.mt-history{font-size:12px;color:#526675}.mt-history summary{cursor:pointer;font-weight:600}.mt-history>div{padding:8px 0;border-bottom:1px solid #e7ecef;display:grid;gap:4px}.mt-history p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}.mt-lightbox{position:fixed;inset:0;z-index:10000;background:#101820e8;display:flex;align-items:center;justify-content:center;padding:24px;gap:12px;flex-direction:column}.mt-lightbox img{max-width:95vw;max-height:85vh;object-fit:contain}.mt-lightbox button{align-self:flex-end}.mt-evidence-file input{font-size:12px}.mt-evidence .primary,.mt-evidence .secondary{min-height:35px}
+
+/* Multi-gondola evidence retains existing stage colors; a teal outline marks selection. */
+.mt-group-panel{display:grid;gap:12px;min-width:0}
+.mt-group-panel h2{margin:0;font-size:20px;line-height:1.2}
+.mt-group-panel label{display:grid;gap:6px;font-weight:600;font-size:13px}
+.mt-group-panel select,.mt-group-panel input:not([type]),.mt-group-panel textarea{box-sizing:border-box;width:100%;min-width:0;padding:9px 10px;border:1px solid #d7e0e4;border-radius:8px;background:white;color:inherit}
+.mt-group-mode{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.mt-group-mode button{justify-content:center;padding:8px;font-size:12px}
+.mt-group-count{display:flex;justify-content:space-between;align-items:center;gap:6px;background:#e9f5ef;padding:10px;border-radius:9px}
+.mt-group-count span,.mt-group-hint{font-size:12px;color:#476473;line-height:1.5;margin:0}
+.mt-group-range{display:flex;gap:6px}.mt-group-range input{flex:1}
+.mt-group-chips{display:flex;flex-wrap:wrap;gap:5px;max-height:140px;overflow:auto}
+.mt-group-chips button{display:inline-flex;gap:4px;align-items:center;border:1px solid #8ed4b4;background:#e4f6ed;color:#116c46;border-radius:6px;padding:4px 7px;cursor:pointer}
+.mt-group-chips button.mt-group-invalid{background:#fff1ed;border-color:#f3b1a1;color:#a33121}
+.mt-group-controls{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px}
+.mt-group-file-names{font-size:12px;overflow-wrap:anywhere}
+.mt-group-review{display:grid;gap:6px;max-height:240px;overflow:auto}
+.mt-group-review button{display:grid;text-align:left;justify-content:start;white-space:normal}
+.mt-group-review button small{font-size:11px;color:#5b7784;overflow-wrap:anywhere}
+.mt-group-submit{width:100%;justify-content:center}
+.mt-zone.mt-group-picked{outline:3px solid #00a96b;outline-offset:1px;z-index:4;box-shadow:0 0 0 2px #fff;opacity:1}
+.mt-zone.mt-group-picked span{background:#087c51;color:#fff}
+.mt-zone.mt-group-unavailable:not(.mt-group-picked){opacity:.35;cursor:not-allowed}
+.mt-zone-list button.mt-group-picked-list{box-shadow:inset 3px 0 #0ca86d;background:#e2f5e9}
+.mt-zone-list button:disabled{opacity:.45;cursor:not-allowed}

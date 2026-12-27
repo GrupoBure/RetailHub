@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'mount-evidence-confirmed-v1';
+const API_BUILD = 'mount-group-evidence-v1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -1524,8 +1524,8 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   const rows=await supa('/rest/v1/rh_stores?select=id,name,enabled&enabled=eq.true');
   return json({stores:rows.filter((s:any)=>user.app_metadata.role==='admin'||portalViewer(user)||mountStoreIds(user).includes(s.id)).map(safeStore)});
  }
- const evidenceRoute=p.length>=5&&p[2]==='zone';
- if(method!=='GET'&&!evidenceRoute)membership(user,true);
+ const evidenceRoute=p.length>=5&&p[2]==='zone',groupRoute=p.length===5&&p[2]==='group';
+ if(method!=='GET'&&!evidenceRoute&&!groupRoute)membership(user,true);
  const store=await requireStore(query.get('store'),user,'mounting'),root=await mountRoot(store);
  if(p.length===1&&method==='GET'){
   let page:any;try{page=await dbx('files/list_folder',{path:root+'/registros',limit:100});}catch(e){if(e instanceof DropboxNotFound)return json({plans:[]});throw e;}
@@ -1541,6 +1541,47 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   const id=crypto.randomUUID(),meta=await mountWrite(root+'/registros/'+id+'.json',new TextEncoder().encode(JSON.stringify({data})));return json({record:{id,revision:meta.rev,updatedAt:meta.server_modified,data}},201);
  }
  const rec=await mountRead(root,p[1]);
+ if(groupRoute){
+  if(method!=='POST'||rec.data.workflow!==MOUNT_WORKFLOW)throw new PortalError(409,'Este plano no admite acciones grupales.');
+  const index=Number(p[3]),action=p[4],worker=action==='submit',supervisor=action==='approve'||action==='adjust';
+  if(!Number.isInteger(index)||index<0||index>2||String(index)!==p[3]||!worker&&!supervisor)throw new PortalError(404,'Acción grupal no disponible.');
+  if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
+  const b=await bodyJSON(r,150000),note=typeof b.note==='string'?b.note.trim():'';
+  if(note.length>1500||action==='adjust'&&!note)throw new PortalError(400,'Escribe el motivo del ajuste (máximo 1500 caracteres).');
+  if(!Array.isArray(b.targets)||b.targets.length<2||b.targets.length>1000)throw new PortalError(400,'Selecciona de 2 a 1,000 góndolas.');
+  const seen=new Set<string>(),targets:{zone:MountZone;events:MountStep}[]=[];
+  for(const t of b.targets){
+   if(!t||typeof t.id!=='string'||seen.has(t.id)||!Number.isSafeInteger(t.stageVersion))throw new PortalError(400,'La selección tiene góndolas duplicadas o no válidas.');
+   seen.add(t.id);const zone=rec.data.zones.find(z=>z.id===t.id),events=zone?.steps?.[index];
+   if(!zone||!events||zone.stage!==index||events.length!==t.stageVersion)throw new PortalError(409,'Una góndola cambió de etapa o historial. Actualiza la selección antes de continuar.');
+   const status=stepStatus(events);
+   if(worker?!['pending','adjust','reopened'].includes(status):status!=='submitted')throw new PortalError(409,'La góndola '+zone.number+' no está disponible para esta acción.');
+   if(events.length>=500)throw new PortalError(413,'Una de las góndolas alcanzó su límite de historial.');
+   targets.push({zone,events});
+  }
+  const photos:string[]=[];
+  if(worker){
+   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3)throw new PortalError(400,'Carga de una a tres fotos para el grupo.');
+   const used=new Set(rec.data.zones.flatMap(z=>z.steps?.flatMap(es=>es.flatMap(e=>e.photos??[]))??[]));
+   const anchor=targets[0];
+   for(const ticket of b.tickets){
+    let v:any;try{v=JSON.parse(await encrypted(ticket,true));}catch{throw new PortalError(400,'Evidencia no válida.');}
+    if(v.purpose!=='mount-evidence'||v.user!==user.id||v.store!==store.id||v.plan!==rec.id||v.zone!==anchor.zone.id||v.index!==index||v.stageVersion!==anchor.events.length||v.exp<Date.now()||!/^([a-f0-9-]{36})\.jpg$/.test(v.photo)||photos.includes(v.photo)||used.has(v.photo))throw new PortalError(400,'Una foto no pertenece a esta selección o ya se utilizó.');
+    const meta=await dbx('files/get_metadata',{path:root+'/archivos/'+v.photo}).catch(e=>{if(e instanceof DropboxNotFound)throw new PortalError(409,'Dropbox no confirmó la foto. Vuelve a enviar la evidencia.');throw e;});
+    if(meta['.tag']!=='file'||meta.size<1||meta.size>10000000)throw new PortalError(400,'La foto no existe o supera 10 MB.');photos.push(v.photo);
+   }
+  }
+  // Store the same immutable photo names in each independent history. One revision-guarded write applies the entire group.
+  const event={at:new Date().toISOString(),by:String(safeUser(user).name||user.id).slice(0,100),userId:user.id,note};
+  for(const {zone,events} of targets){
+   if(worker)events.push({...event,kind:'submitted',photos:[...photos]});
+   else events.push({...event,kind:action==='approve'?'approved':'adjust'});
+   zone.stage=approvedStage(zone.steps!);
+  }
+  const bytes=new TextEncoder().encode(JSON.stringify({data:rec.data}));if(bytes.length>8000000)throw new PortalError(413,'El historial del plano alcanzó su límite.');
+  const meta=await mountWrite(root+'/registros/'+rec.id+'.json',bytes,rec.revision);
+  return json({record:{...rec,revision:meta.rev,updatedAt:meta.server_modified},affected:targets.length});
+ }
  if(evidenceRoute){
   if(rec.data.workflow!==MOUNT_WORKFLOW)throw new PortalError(409,'Este plano conserva el procedimiento histórico.');
   const zone=rec.data.zones.find(z=>z.id===p[3]),index=Number(p[4]);if(!zone||!Number.isInteger(index)||index<0||index>2||String(index)!==p[4])throw new PortalError(404,'Etapa no disponible.');
