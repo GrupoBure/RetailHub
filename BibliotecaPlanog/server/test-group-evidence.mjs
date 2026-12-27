@@ -40,3 +40,13 @@ let approved=await group('approve',[targets[0],targets[1]].map(t=>({...t,stageVe
 const adjusted=await handle(new Request('https://test.supabase.co/functions/v1/retailhub-api/mounting/'+pid+'/zone/'+zone3+'/0/adjust?store='+sid,{method:'POST',headers:{authorization:'Bearer test','content-type':'application/json'},body:JSON.stringify({stageVersion:1,note:'Corregir'})}));assert.equal(adjusted.status,200);
 assert.equal(record.data.zones[2].steps[0].at(-1).kind,'adjust');assert.equal(record.data.zones[0].steps[0].at(-1).kind,'approved');
 console.log('OK: evidencia única vinculada a 3 góndolas, chequeo de permisos, conflicto sin cambios, validación parcial, corrección individual');
+const reopenTargets=[zone,zone2].map(id=>({id,stageVersion:2,stepVersions:[2,0,0]}));
+assert.equal((await group('reopen',reopenTargets,{note:''})).status,400);
+assert.equal((await group('reopen',[reopenTargets[0],{...reopenTargets[1],stepVersions:[2,1,0]}],{note:'Revisar'})).status,409);
+supervisor=false;worker=true;assert.equal((await group('reopen',reopenTargets,{note:'Revisar'})).status,403);
+supervisor=true;worker=false;
+// Simulate a subsequent stage already submitted for one gondola.
+record.data.zones[0].steps[1].push({at:'2026-12-26T00:00:00Z',by:'Test',userId:uid,note:'Producto colocado',kind:'submitted',photos:[photo]});
+const stale=await group('reopen',reopenTargets,{note:'Revisar'});assert.equal(stale.status,409);
+const reopened=await group('reopen',[{...reopenTargets[0],stepVersions:[2,1,0]},reopenTargets[1]],{note:'Volver a armar'});assert.equal(reopened.status,200,JSON.stringify(reopened));assert.deepEqual(record.data.zones.map(z=>z.stage),[0,0,0]);assert.equal(record.data.zones[0].steps[1].at(-1).kind,'reopened');assert.equal(record.data.zones[0].steps[0][0].photos[0],photo);assert.equal(record.data.zones[2].steps[0].at(-1).kind,'adjust');
+console.log('OK: reapertura grupal, motivo, permiso supervisor, versiones posteriores y conservación de evidencias');
