@@ -4,7 +4,7 @@ import { Buffer } from 'node:buffer';
 // protected routes verify the caller with Supabase Auth below.
 const FRONTEND = 'https://grupobure.github.io/RetailHub/BibliotecaPlanog/';
 const API_VERSION = '2026-10-24-stores';
-const API_BUILD = 'receipt-orders-v1';
+const API_BUILD = 'mount-evidence-confirmed-v1';
 const ORIGIN = new URL(FRONTEND).origin;
 const FRONTENDS:Record<string,string> = {
  [ORIGIN]:FRONTEND,
@@ -1550,10 +1550,21 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   const worker=action==='upload'||action==='submit',supervisor=['approve','adjust','reopen'].includes(action);
   if(!worker&&!supervisor)throw new PortalError(404,'Acción no disponible.');
   if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
-  const b=await bodyJSON(r,20000);if(b.stageVersion!==events.length)throw new PortalError(409,'El plano cambió. Actualiza y vuelve a intentar.');
+  const binaryUpload=action==='upload'&&(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()==='image/jpeg';
+  const b=binaryUpload?{stageVersion:query.has('stageVersion')?Number(query.get('stageVersion')):-1}:await bodyJSON(r,20000);if(b.stageVersion!==events.length)throw new PortalError(409,'El plano cambió. Actualiza y vuelve a intentar.');
   if(worker&&(!active||!['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'Esta etapa no está disponible para cargar evidencia.');
   if(action==='upload'){
    const photo=crypto.randomUUID()+'.jpg',path=root+'/archivos/'+photo;
+   // JPEGs are streamed through the authenticated function to Dropbox; no Supabase Storage or database copy.
+   // Return a ticket only once Dropbox confirms the file, avoiding opaque browser upload responses.
+   if(binaryUpload){
+    const bytes=await bounded(r,10000000);try{checkExhibitImage('image/jpeg',bytes);}catch(e){throw new PortalError(400,(e as Error).message);}
+    const response=await content('files/upload',{path,mode:'add',autorename:false,mute:true,strict_conflict:true},bytes as BodyInit),meta=await response.json();
+    if(!meta.id||!meta.rev||meta.size!==bytes.length)throw new PortalError(502,'Dropbox no confirmó la foto completa. Intenta de nuevo.');
+    const ticket=await encrypted(JSON.stringify({purpose:'mount-evidence',user:user.id,store:store.id,plan:rec.id,zone:zone.id,index,stageVersion:events.length,photo,exp:Date.now()+900000}));
+    return json({ticket},201);
+   }
+   // Compatibilidad temporal para pestañas antiguas; el cliente nuevo no usa enlaces opacos.
    const link=await dbx('files/get_temporary_upload_link',{commit_info:{path,mode:'add',autorename:false,mute:true,strict_conflict:true},duration:900});
    const ticket=await encrypted(JSON.stringify({purpose:'mount-evidence',user:user.id,store:store.id,plan:rec.id,zone:zone.id,index,stageVersion:events.length,photo,exp:Date.now()+900000}));
    return json({url:link.link,ticket});
@@ -1565,7 +1576,7 @@ async function mountingRoutes(r:Request,p:string[],user:any){
    const photos:string[]=[];
    for(const ticket of b.tickets){let v:any;try{v=JSON.parse(await encrypted(ticket,true));}catch{throw new PortalError(400,'Evidencia no válida.');}
     if(v.purpose!=='mount-evidence'||v.user!==user.id||v.store!==store.id||v.plan!==rec.id||v.zone!==zone.id||v.index!==index||v.stageVersion!==events.length||v.exp<Date.now()||!/^([a-f0-9-]{36})\.jpg$/.test(v.photo)||photos.includes(v.photo)||steps.some(es=>es.some(e=>e.photos?.includes(v.photo))))throw new PortalError(400,'La evidencia no pertenece a esta etapa o ya se utilizó.');
-    const meta=await dbx('files/get_metadata',{path:root+'/archivos/'+v.photo});if(meta['.tag']!=='file'||meta.size<1||meta.size>10000000)throw new PortalError(400,'La foto no existe o supera 10 MB.');photos.push(v.photo);
+    const meta=await dbx('files/get_metadata',{path:root+'/archivos/'+v.photo}).catch(e=>{if(e instanceof DropboxNotFound)throw new PortalError(409,'Dropbox no confirmó la foto. Actualiza la página y vuelve a enviar la evidencia.');throw e;});if(meta['.tag']!=='file'||meta.size<1||meta.size>10000000)throw new PortalError(400,'La foto no existe o supera 10 MB.');photos.push(v.photo);
    }
    events.push({...event,kind:'submitted',photos});
   }else if(action==='reopen'){
