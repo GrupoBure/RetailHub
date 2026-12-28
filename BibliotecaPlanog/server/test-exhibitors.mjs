@@ -156,6 +156,24 @@ await check('accessory code can be corrected without losing its PDF or permissio
  assert.equal((await accessory('CODIGO-CORRECTO','DELETE',{confirm_code:'CODIGO-CORRECTO',revision:updated.revision})).status,200);
 });
 
+await check('accessory reference image is independent, optimized and protected by access permissions',async()=>{
+ role='admin';accessoryMeta={};
+ const upload=await accessory('archivo','POST',image,'image/png');assert.equal(upload.status,201);
+ const {asset:reference_image}=await upload.json();
+ const data={name:'Miniatura de prueba',details:'',pdf:'',images:[],readers:[]};
+ const created=await accessory('REF-TEST','POST',{...data,reference_image});assert.equal(created.status,201);
+ const card=(await created.json()).accessory;assert.equal(card.reference_image,reference_image);assert.deepEqual(card.images,[]);
+ const list=await accessory('');assert.equal((await list.json()).accessories.find(a=>a.code==='REF-TEST').reference_image,reference_image);
+ role='reader';accessoryMeta={};assert.equal((await accessory('REF-TEST/archivo/'+reference_image)).status,404);
+ accessoryMeta={accessories_view_all:true};assert.equal((await accessory('REF-TEST/archivo/'+reference_image+'?delivery=1')).status,200);
+ assert.equal((await accessory('REF-TEST','PATCH',{...data,reference_image:'',revision:card.revision})).status,403);
+ role='admin';accessoryMeta={};const edited=await accessory('REF-TEST','PATCH',{...data,name:'Modificado',revision:card.revision});assert.equal(edited.status,200);
+ const after=(await edited.json()).accessory;assert.equal(after.reference_image,reference_image);
+ const removed=await accessory('REF-TEST','PATCH',{...data,reference_image:'',revision:after.revision});assert.equal(removed.status,200);
+ assert.equal((await accessory('REF-TEST/archivo/'+reference_image)).status,404);
+ const finished=(await removed.json()).accessory;assert.equal((await accessory('REF-TEST','DELETE',{confirm_code:'REF-TEST',revision:finished.revision})).status,200);
+});
+
 await check('PDF plans upload to Dropbox, remain private and never replace exhibit photos',async()=>{
  const bytes=new TextEncoder().encode('%PDF-1.7\n% fixture\n');
  const upload=(target,body=bytes)=>handler(new Request('https://demo.supabase.co/functions/v1/retailhub-api/exhibitors/assets?store='+sid+'&target='+target,{method:'POST',headers:{authorization:'Bearer test',origin:'https://retailhub.mx','content-type':'application/pdf'},body}));
