@@ -246,8 +246,8 @@ function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUp
   try{
    const current=await refreshGraphics(),all:Graphic[]=current.graphics.map(catalogGraphic).filter((x:Graphic)=>isAdmin||(x.spec?.[4]??0)>0);
    const quantity=(x:Graphic)=>(Object.hasOwn(x,'override')?x.override:x.spec)?.[4]??0;
-   const files=enabledGraphicDownloads(all).filter(x=>quantity(x)>1).sort((a,b)=>groupOf(a).localeCompare(groupOf(b),'es',{numeric:true})||graphicName(a).localeCompare(graphicName(b),'es',{numeric:true}));
-   if(!files.length){setQuoteExportNotice('No hay gráficos con cantidad a imprimir mayor a 1.');return;}
+   const files=enabledGraphicDownloads(all).sort((a,b)=>groupOf(a).localeCompare(groupOf(b),'es',{numeric:true})||graphicName(a).localeCompare(graphicName(b),'es',{numeric:true}));
+   if(!files.length){setQuoteExportNotice('No hay gráficos con cantidad a imprimir mayor a 0.');return;}
    const related=new Map<string,{face:string;name:string}>();
    const byId=new Map(all.map(x=>[x.id,x]));
    for(const front of [...all].sort((a,b)=>Number(!!reverseId(b))-Number(!!reverseId(a)))){
@@ -345,7 +345,7 @@ function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUp
  {!(canManage&&uploadOpen)&&<div className="graphics-upload-toolbar">
   {canManage&&<button type="button" className="secondary small" disabled={assetBusy||loading} onClick={()=>{setAssetError('');refreshGraphics().catch(e=>setAssetError(e.message));}}><RefreshCw size={16}/> Actualizar gráficos</button>}
   {isAdmin&&<><input ref={importInput} hidden type="file" accept=".xlsx" onChange={e=>{void readImport(e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>importInput.current?.click()}><Upload size={16}/> Importar Excel</button><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>void resetQuantities()}><RefreshCw size={16}/> Reiniciar cantidades a 0</button></>}
-  {canDownload&&<button type="button" className="secondary small" disabled={quoteExportBusy||loading||bulkBusy||assetBusy||batchBusy} title="Exporta todos los gráficos con cantidad a imprimir mayor a 1, sin importar los filtros del catálogo" onClick={()=>void exportPrintQuote()}><FileSpreadsheet size={16}/> {quoteExportBusy?'Preparando Excel…':'Exportar para cotizar (>1)'}</button>}
+  {canDownload&&<button type="button" className="secondary small" disabled={quoteExportBusy||loading||bulkBusy||assetBusy||batchBusy} title="Exporta todos los gráficos con cantidad a imprimir mayor a 0, sin importar los filtros del catálogo" onClick={()=>void exportPrintQuote()}><FileSpreadsheet size={16}/> {quoteExportBusy?'Preparando Excel…':'Exportar para cotizar'}</button>}
   <button type="button" className="secondary small" disabled={!canDownload||batchBusy||assetBusy||!enabledGraphicDownloads(items).length} title="Descarga solo gráficos con cantidad a imprimir mayor a 0, aunque haya filtros activos" onClick={()=>void downloadGraphics()}><Download size={16}/> Descargar todos los habilitados</button>
  </div>}
  {quoteExportNotice&&<p role="status">{quoteExportNotice}</p>}{quoteExportError&&<p className="error-banner" role="alert">{quoteExportError}</p>}
