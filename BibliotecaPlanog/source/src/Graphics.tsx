@@ -256,10 +256,10 @@ function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUp
     related.set(front.id,{face:'Frente',name:back.name});related.set(back.id,{face:'Reverso',name:front.name});
    }
    const groupLabel=(x:Graphic)=>Object.hasOwn(current.labels||{},groupOf(x))?current.labels[groupOf(x)]:family(groupOf(x));
-   const table=[['Código','Descripción','Familia','Carpeta','Material','Ancho (cm)','Alto (cm)','Cantidad a imprimir','Indicaciones de impresión','Cara','Archivo original','Archivo de la otra cara',...(isAdmin?['Precio unitario registrado (MXN, sin IVA)']:[]),'Precio unitario cotizado (MXN, sin IVA)'],
+   const table=[['Código','Descripción','Familia','Carpeta','Material','Ancho (cm)','Alto (cm)','Cantidad a imprimir','Indicaciones de impresión','Cara de impresión','Archivo original','Archivo de la otra cara',...(isAdmin?['Precio unitario registrado (MXN, sin IVA)']:[]),'Precio unitario cotizado (MXN, sin IVA)'],
     ...files.map(x=>{
      const spec=x.spec,match=related.get(x.id),codes=[...new Set(x.name.replace(/\.[^.]+$/,'').match(/(?<!\d)\d{5,6}(?!\d)/g)||[])];
-     return [spec?.[7]||(codes.length===1?codes[0]:''),spec?.[0]||graphicName(x),groupLabel(x),x.folder,spec?.[1]||'',spec?.[2]==null?'':String(spec[2]),spec?.[3]==null?'':String(spec[3]),String(quantity(x)),printNotes(x),match?.face||(/ambos lados|doble cara/i.test((spec?.[1]||'')+' '+printNotes(x))?'Ambas caras':''),x.name,match?.name||'',...(isAdmin?[x.unitPrice&&Number.isFinite(x.unitPrice.amount)?String(x.unitPrice.amount):'']:[]),''];
+     return [spec?.[7]||(codes.length===1?codes[0]:''),spec?.[0]||graphicName(x),groupLabel(x),x.folder,spec?.[1]||'',spec?.[2]==null?'':String(spec[2]),spec?.[3]==null?'':String(spec[3]),String(quantity(x)),printNotes(x),match?.face||(/\b(?:impres[oa]s?|impresi[oó]n)\s+(?:(?:a|en|por)\s+)?(?:ambos lados|ambas caras|dos caras|doble cara)\b/i.test(spec?.[1]||'')?'Ambas caras':'Una cara'),x.name,match?.name||'',...(isAdmin?[x.unitPrice&&Number.isFinite(x.unitPrice.amount)?String(x.unitPrice.amount):'']:[]),''];
     })];
    const {tabularWorkbook}=await import('./activity-model');
    const book=tabularWorkbook(table,'Gráficos a cotizar',[18,48,32,48,34,15,15,22,58,14,52,52,...(isAdmin?[34]:[]),34],[5,6,7,12,...(isAdmin?[13]:[])]);
