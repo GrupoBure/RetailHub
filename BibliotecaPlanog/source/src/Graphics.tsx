@@ -7,7 +7,7 @@ import {parseGraphicRows,prepareGraphicImport,type ExcelRow} from './graphic-imp
 import {lazy,Suspense} from 'react';
 const GraphicPdfPreview=lazy(()=>import('./GraphicPdfPreview'));
 import {useEffect,useRef,useState} from 'react';
-import {Upload,Trash2,RefreshCw,Download,Image,Search,X,LayoutGrid,List} from 'lucide-react';
+import {Upload,Trash2,RefreshCw,Download,Image,Search,X,LayoutGrid,List,FileSpreadsheet} from 'lucide-react';
 type GraphicPrice={amount:number;source:string};
 const priceMXN=new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'});
 type Graphic={id:string;name:string;folder:string;group?:string;size:number;revision?:string;spec?:GraphicSpec;override?:GraphicSpec|null;uploadedAt?:string;editedAt?:string;modifiedAt?:string;downloads?:number;unitPrice?:GraphicPrice|null};
@@ -239,6 +239,35 @@ function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUp
   finally{setDownloading(false);}
  }
  const [downloadNotice,setDownloadNotice]=useState('');
+ const [quoteExportBusy,setQuoteExportBusy]=useState(false),[quoteExportNotice,setQuoteExportNotice]=useState(''),[quoteExportError,setQuoteExportError]=useState('');
+ async function exportPrintQuote(){
+  if(!canDownload||quoteExportBusy||loading||bulkBusy||assetBusy||batchBusy)return;
+  setQuoteExportBusy(true);setQuoteExportNotice('');setQuoteExportError('');
+  try{
+   const current=await refreshGraphics(),all:Graphic[]=current.graphics.map(catalogGraphic).filter((x:Graphic)=>isAdmin||(x.spec?.[4]??0)>0);
+   const quantity=(x:Graphic)=>(Object.hasOwn(x,'override')?x.override:x.spec)?.[4]??0;
+   const files=enabledGraphicDownloads(all).filter(x=>quantity(x)>1).sort((a,b)=>groupOf(a).localeCompare(groupOf(b),'es',{numeric:true})||graphicName(a).localeCompare(graphicName(b),'es',{numeric:true}));
+   if(!files.length){setQuoteExportNotice('No hay gráficos con cantidad a imprimir mayor a 1.');return;}
+   const related=new Map<string,{face:string;name:string}>();
+   const byId=new Map(all.map(x=>[x.id,x]));
+   for(const front of [...all].sort((a,b)=>Number(!!reverseId(b))-Number(!!reverseId(a)))){
+    const reverse=reverseId(front),back=reverse?byId.get(reverse):defaultReverse(front,all);
+    if(!back||back.id===front.id||back.folder!==front.folder||related.has(front.id)||related.has(back.id))continue;
+    related.set(front.id,{face:'Frente',name:back.name});related.set(back.id,{face:'Reverso',name:front.name});
+   }
+   const groupLabel=(x:Graphic)=>Object.hasOwn(current.labels||{},groupOf(x))?current.labels[groupOf(x)]:family(groupOf(x));
+   const table=[['Código','Descripción','Familia','Material','Ancho (cm)','Alto (cm)','Cantidad a imprimir','Indicaciones de impresión','Cara','Archivo original','Archivo de la otra cara','Precio unitario cotizado (MXN, sin IVA)'],
+    ...files.map(x=>{
+     const spec=x.spec,match=related.get(x.id),codes=[...new Set(x.name.replace(/\.[^.]+$/,'').match(/(?<!\d)\d{5,6}(?!\d)/g)||[])];
+     return [spec?.[7]||(codes.length===1?codes[0]:''),spec?.[0]||graphicName(x),groupLabel(x),spec?.[1]||'',spec?.[2]==null?'':String(spec[2]),spec?.[3]==null?'':String(spec[3]),String(quantity(x)),printNotes(x),match?.face||(/ambos lados|doble cara/i.test((spec?.[1]||'')+' '+printNotes(x))?'Ambas caras':''),x.name,match?.name||'',''];
+    })];
+   const {tabularWorkbook}=await import('./activity-model');
+   const book=tabularWorkbook(table,'Gráficos a cotizar',[18,48,32,34,15,15,22,58,14,52,52,34],[4,5,6,11]);
+   saveDropboxFile(new Blob([book.buffer as ArrayBuffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'Gráficos a cotizar - '+graphicDay.format(new Date())+'.xlsx');
+   setQuoteExportNotice('Excel exportado: '+files.length+' gráficos · '+files.reduce((n,x)=>n+quantity(x),0)+' unidades registradas.');
+  }catch(e){setQuoteExportError('No se pudo exportar la cotización. '+(e as Error).message);}finally{setQuoteExportBusy(false);}
+ }
+
  async function downloadGraphics(group?:string,label?:string){
   if(!canDownload||batchBusy||!enabledGraphicDownloads(items,group).length)return;
   let files:Graphic[]=[];
@@ -316,8 +345,10 @@ function GraphicsCatalog({api,canManage,canDownload=true,isAdmin=false,requestUp
  {!(canManage&&uploadOpen)&&<div className="graphics-upload-toolbar">
   {canManage&&<button type="button" className="secondary small" disabled={assetBusy||loading} onClick={()=>{setAssetError('');refreshGraphics().catch(e=>setAssetError(e.message));}}><RefreshCw size={16}/> Actualizar gráficos</button>}
   {isAdmin&&<><input ref={importInput} hidden type="file" accept=".xlsx" onChange={e=>{void readImport(e.target.files?.[0]);e.target.value='';}}/><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>importInput.current?.click()}><Upload size={16}/> Importar Excel</button><button type="button" className="secondary small" disabled={bulkBusy||loading||assetBusy} onClick={()=>void resetQuantities()}><RefreshCw size={16}/> Reiniciar cantidades a 0</button></>}
+  {canDownload&&<button type="button" className="secondary small" disabled={quoteExportBusy||loading||bulkBusy||assetBusy||batchBusy} title="Exporta todos los gráficos con cantidad a imprimir mayor a 1, sin importar los filtros del catálogo" onClick={()=>void exportPrintQuote()}><FileSpreadsheet size={16}/> {quoteExportBusy?'Preparando Excel…':'Exportar para cotizar (>1)'}</button>}
   <button type="button" className="secondary small" disabled={!canDownload||batchBusy||assetBusy||!enabledGraphicDownloads(items).length} title="Descarga solo gráficos con cantidad a imprimir mayor a 0, aunque haya filtros activos" onClick={()=>void downloadGraphics()}><Download size={16}/> Descargar todos los habilitados</button>
  </div>}
+ {quoteExportNotice&&<p role="status">{quoteExportNotice}</p>}{quoteExportError&&<p className="error-banner" role="alert">{quoteExportError}</p>}
  {bulkMessage&&<p role="status">{bulkMessage}</p>}{bulkError&&<p className="error-banner" role="alert">{bulkError}</p>}
  {isAdmin&&importRows&&<section className="ex-notes" style={{padding:16,margin:'12px 0',borderRadius:12}}>
  <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:8}}><h2>Revisar importación</h2><button className="secondary small" disabled={bulkBusy} onClick={()=>setImportRows(null)}><X size={16}/> Cerrar</button></div>
