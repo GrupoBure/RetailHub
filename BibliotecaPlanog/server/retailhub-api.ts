@@ -1347,10 +1347,20 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
   try{if(cursor){const t=await unseal('exhibit-list',cursor);if(t.uid!==user.id||t.store!==store.id||t.expires<Date.now())throw new PortalError(400,'Actualiza la lista de exhibidores.');listing=await dbx('files/list_folder/continue',{cursor:t.cursor});}else listing=await dbx('files/list_folder',{path:root+'/registros',limit:100,recursive:false});}catch(e){if(e instanceof DropboxNotFound)listing={entries:[],has_more:false};else throw e;}
   const items=[];const entries=listing.entries.filter((f:any)=>f['.tag']==='file'&&uuid(String(f.name).replace(/\.json$/,'')));
   for(let i=0;i<entries.length;i+=6){const group=await Promise.all(entries.slice(i,i+6).map(async(f:any)=>{const rec=await exhibitRead(root,String(f.name).replace(/\.json$/,''),cursor?undefined:f);const link=links.get(rec.id);if(link&&!link.stores.includes(store.id))return null;return admin||rec.data.published?{id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo}:null;}));items.push(...group.filter(Boolean));}
-  if(!cursor){for(const [id,link] of links){if(link.home===store.id||!link.stores.includes(store.id))continue;
-   try{const other=await exhibitAssignedRoot(link,store),rec=await exhibitRead(other,id);if(admin||rec.data.published)items.push({id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo});}
-   catch(e){if(!(e instanceof PortalError)||e.status!==404)throw e;}
-  }}
+  if(!cursor){
+   const shared=[...links].filter(([,link])=>link.home!==store.id&&link.stores.includes(store.id));
+   // Resolve each origin once per request; read shared records in bounded batches, just like local records.
+   const origins=new Map<string,Promise<string>>();
+   for(let i=0;i<shared.length;i+=6){
+    const batch=await Promise.all(shared.slice(i,i+6).map(async([id,link])=>{
+     try{
+      let origin=origins.get(link.home);if(!origin){origin=exhibitAssignedRoot(link,store);origins.set(link.home,origin);}
+      const rec=await exhibitRead(await origin,id);
+      return admin||rec.data.published?{id:rec.id,revision:rec.revision,updatedAt:rec.updatedAt,name:rec.data.name,project:rec.data.project,family:rec.data.family||'',count:rec.data.products.length,published:rec.data.published,photo:rec.data.photo}:null;
+     }catch(e){if(e instanceof PortalError&&e.status===404)return null;throw e;}
+    }));items.push(...batch.filter(Boolean));
+   }
+  }
   return json({exhibitors:items,next:listing.has_more?await seal('exhibit-list',{uid:user.id,store:store.id,cursor:listing.cursor,expires:Date.now()+900000}):null});
  }
  if(p.length===2&&p[1]==='assets'&&method==='POST'){
