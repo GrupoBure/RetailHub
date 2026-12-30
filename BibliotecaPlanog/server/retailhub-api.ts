@@ -1471,7 +1471,7 @@ async function mountWrite(path:string,bytes:Uint8Array,revision?:string){
 // Receipt orders: all writes are store-scoped, permission checked and compare-and-swap.
 // Data contains only compact checklist rows and the audit log, never photos or PDF bytes.
 type ReceiptEvent={id:string;delta:number;at:string;by:string;userId:string;note:string};
-type ReceiptLine={id:string;concept:string;expected:number;reference:string;received:number;events:ReceiptEvent[]};
+type ReceiptLine={id:string;concept:string;expected:number;reference:string;received:number;notes?:string;events:ReceiptEvent[]};
 function validatedReceiptLines(value:unknown):ReceiptLine[]{
  if(!Array.isArray(value)||!value.length||value.length>1500)throw new PortalError(400,'La orden debe contener entre 1 y 1,500 partidas.');
  const ids=new Set<string>();
@@ -1508,6 +1508,24 @@ async function receiptRoutes(r:Request,p:string[],user:any){
   if(b.confirm!==row.name||b.revision!==row.revision)throw new PortalError(409,'La orden cambió. Actualiza y confirma su nombre.');
   const rows=await supa(path+'&revision=eq.'+row.revision,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({archived:true,revision:row.revision+1,updated_at:new Date().toISOString()})});
   if(!rows.length)throw new PortalError(409,'La orden cambió. Actualiza e inténtalo de nuevo.');return json({ok:true});
+ }
+ if(p.length===3&&p[2]==='notes'&&method==='POST'){
+  requireModule(user,'receipt','edit');const b=await bodyJSON(r,16000);
+  if(!uuid(b.item)||typeof b.notes!=='string'||typeof b.previous!=='string'||b.notes.length>1000||b.previous.length>1000)throw new PortalError(400,'Escribe una nota de máximo 1,000 caracteres.');
+  const notes=b.notes.trim();
+  // A concurrent count can be retried; a note changed by someone else must never be overwritten.
+  for(let attempt=0;attempt<5;attempt++){
+   const row=await read(),items=row.data.items as ReceiptLine[],item=items.find(l=>l.id===b.item);
+   if(!item)throw new PortalError(404,'Partida no disponible.');
+   const current=item.notes||'';
+   if(current===notes)return json({order:row});
+   if(current!==b.previous)throw new PortalError(409,'Otra persona cambió esta nota. Actualiza y vuelve a abrirla antes de guardar.');
+   const next={...row.data,items:items.map(l=>l.id===b.item?{...l,notes}:l)};
+   if(JSON.stringify(next).length>5000000)throw new PortalError(400,'Esta orden alcanzó el límite de datos.');
+   const rows=await supa(path+'&revision=eq.'+row.revision,{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({data:next,revision:row.revision+1,updated_at:new Date().toISOString()})});
+   if(rows.length)return json({order:rows[0]});
+  }
+  throw new PortalError(409,'La orden está siendo actualizada. Reintenta guardar la nota.');
  }
  if(p.length===3&&p[2]==='count'&&method==='POST'){
   const b=await bodyJSON(r),delta=b.delta,note=typeof b.note==='string'?b.note.trim():'';
