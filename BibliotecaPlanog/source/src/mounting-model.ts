@@ -1,11 +1,11 @@
-export type MountEvent={kind:'submitted'|'approved'|'adjust'|'reopened';at:string;by:string;userId:string;note:string;photos?:string[]};
+export type MountEvent={kind:'submitted'|'approved'|'adjust'|'reopened'|'evidence_added';at:string;by:string;userId:string;note:string;photos?:string[];adminOverride?:true};
 export type MountStep=MountEvent[];
 export const MOUNT_WORKFLOW='evidence-v1';
 export const EVIDENCE_STAGES=['Armado','Planogramado','Etiquetado'];
 export const EVIDENCE_LABELS=['Sin avance','Armado validado','Planogramado validado','Etiquetado validado'];
-export function stepStatus(events:MountStep=[]){return events.at(-1)?.kind||'pending';}
+export function stepStatus(events:MountStep=[]):Exclude<MountEvent['kind'],'evidence_added'>|'pending'{for(let i=events.length-1;i>=0;i--){const kind=events[i].kind;if(kind!=='evidence_added')return kind;}return 'pending';}
 export function approvedStage(steps:MountStep[]=[]):0|1|2|3{let n=0;while(n<3&&stepStatus(steps[n])==='approved')n++;return n as 0|1|2|3;}
-export function stagePhotos(events:MountStep=[]){return [...events].reverse().find(e=>e.kind==='submitted')?.photos||[];}
+export function stagePhotos(events:MountStep=[]){let photos:string[]=[];for(const e of events){if(e.kind==='submitted')photos=[...(e.photos||[])];else if(e.kind==='evidence_added')photos.push(...(e.photos||[]));}return photos;}
 export type MountZone={id:string;number:string;family:string;x:number;y:number;w:number;h:number;stage:0|1|2|3;note:string;steps?:MountStep[]};
 export type MountData={name:string;image:string;original:string;zones:MountZone[];workflow?:typeof MOUNT_WORKFLOW};
 export type MountRecord={id:string;revision:string;updatedAt:string;data:MountData};
@@ -22,7 +22,7 @@ export function validateMount(value:unknown):MountData{
  if(v.workflow===MOUNT_WORKFLOW){
   for(let i=0;i<zones.length;i++){
    const raw=v.zones[i].steps??[[],[],[]];if(!Array.isArray(raw)||raw.length!==3)fail();
-   const steps=raw.map(events=>{if(!Array.isArray(events)||events.length>500)fail();return events.map(e=>{if(!e||!['submitted','approved','adjust','reopened'].includes(e.kind)||!text(e.at,40)||!text(e.by,100)||!text(e.userId,60)||!text(e.note,1500))fail();if(e.kind==='submitted'&&(!Array.isArray(e.photos)||e.photos.length<1||e.photos.length>3||new Set(e.photos).size!==e.photos.length||!e.photos.every(x=>/^[a-f0-9-]{36}\.jpg$/.test(x))))fail();return {kind:e.kind,at:e.at,by:e.by,userId:e.userId,note:e.note,...(e.kind==='submitted'?{photos:e.photos}: {})};});});
+   const steps=raw.map(events=>{if(!Array.isArray(events)||events.length>500)fail();return events.map(e=>{if(!e||!['submitted','approved','adjust','reopened','evidence_added'].includes(e.kind)||!text(e.at,40)||!text(e.by,100)||!text(e.userId,60)||!text(e.note,1500))fail();if((e.kind==='submitted'||e.kind==='evidence_added')&&(!Array.isArray(e.photos)||e.photos.length<1||e.photos.length>3||new Set(e.photos).size!==e.photos.length||!e.photos.every(x=>/^[a-f0-9-]{36}\.jpg$/.test(x))))fail();return {kind:e.kind,at:e.at,by:e.by,userId:e.userId,note:e.note,...((e.kind==='submitted'||e.kind==='evidence_added')?{photos:e.photos}: {}),...(e.kind==='approved'&&e.adminOverride===true?{adminOverride:true as const}:{})};});});
    Object.assign(zones[i],{steps,stage:approvedStage(steps)});
   }
  }
