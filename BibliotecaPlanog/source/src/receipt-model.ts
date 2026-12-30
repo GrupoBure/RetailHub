@@ -1,10 +1,10 @@
 export type ReceiptEvent={id:string;delta:number;at:string;by:string;note:string};
-export type ReceiptLine={id:string;concept:string;expected:number;reference:string;received:number;events:ReceiptEvent[]};
+export type ReceiptLine={id:string;concept:string;expected:number;reference:string;received:number;notes?:string;events:ReceiptEvent[]};
 export type ReceiptOrder={id:string;name:string;revision:number;updated_at:string;data:{source:string;items:ReceiptLine[]}};
 export type ReceiptSummary={id:string;name:string;partidas:number;expected:number;received:number;revision:number;updated_at:string};
 export const receiptKey=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
 export const receiptTotals=(items:ReceiptLine[])=>items.reduce((x,l)=>({expected:x.expected+l.expected,received:x.received+l.received,pending:x.pending+Math.max(0,l.expected-l.received),excess:x.excess+Math.max(0,l.received-l.expected),covered:x.covered+Math.min(l.expected,l.received),complete:x.complete+(l.received>=l.expected?1:0)}),{expected:0,received:0,pending:0,excess:0,covered:0,complete:0});
-export const receiptState=(l:ReceiptLine)=>l.received>l.expected?'excess':l.received===l.expected?'complete':l.received>0?'partial':'pending';
+export const receiptState=(l:ReceiptLine)=>l.received>l.expected?'excess':l.received===l.expected?'complete':'pending';
 export function parseReceiptRows(rows:string[][],id=()=>crypto.randomUUID()){
  const h=rows.findIndex(r=>r.some(c=>['cantidad','piezas','cantidadsolicitada','cantidadesperada'].includes(receiptKey(String(c))))&&r.some(c=>['concepto','descripcion','articulo','producto'].includes(receiptKey(String(c)))));
  if(h<0)throw Error('No encontré los encabezados Cantidad y Concepto.');
