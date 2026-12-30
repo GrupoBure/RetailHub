@@ -98,6 +98,17 @@ await check('one exhibit can appear in two stores without duplication or disclos
  accessoryMeta={exhibit_mount_edit:true};assert.equal((await request(path+'/mount','PATCH',{},sid2)).status,403);
  role='admin';grants=[];accessoryMeta={};assert.equal((await request(path+'/assignments','PATCH',{stores:[sid],expected:[sid,sid2]})).status,200);assert.equal((await request(path,'GET',undefined,sid2)).status,404);
 });
+await check('shared catalog resolves one origin for 36 records, respects publication and permissions',async()=>{
+ const ids=Array.from({length:36},()=>crypto.randomUUID()),keys=ids.map(id=>'exhibit:assignment:'+id);
+ for(let i=0;i<ids.length;i++){const path=root+'/registros/'+ids[i]+'.json',bytes=new TextEncoder().encode(JSON.stringify({data:{...data,published:i!==0}}));files.set(path,{bytes,meta:meta(path,bytes)});settings.set(keys[i],JSON.stringify({home:sid,stores:[sid,sid2]}));}
+ const original=globalThis.fetch;let originReads=0;
+ try{
+  globalThis.fetch=async(url,init)=>{const u=new URL(url);if(u.pathname==='/rest/v1/rh_stores'&&u.searchParams.get('id')==='eq.'+sid)originReads++;return original(url,init);};
+  role='admin';const adminResult=await request('','GET',undefined,sid2);assert.equal(adminResult.status,200,await adminResult.clone().text());assert.deepEqual(new Set((await adminResult.json()).exhibitors.map(x=>x.id)),new Set(ids));assert.equal(originReads,1);
+  originReads=0;role='reader';grants=[sid2];const readerResult=await request('','GET',undefined,sid2);assert.equal(readerResult.status,200);assert.deepEqual(new Set((await readerResult.json()).exhibitors.map(x=>x.id)),new Set(ids.slice(1)));assert.equal(originReads,1);
+  grants=[sid];assert.equal((await request('','GET',undefined,sid2)).status,404);
+ }finally{globalThis.fetch=original;role='admin';grants=[];for(let i=0;i<ids.length;i++){files.delete(root+'/registros/'+ids[i]+'.json');settings.delete(keys[i]);}}
+});
 await check('purchase workbook excludes replaced code, adds extras and consolidates repeats',async()=>{
  const act=uri(read('../source/src/activity-model.ts'));const {mountTables,mountWorkbook}=await import(uri(read('../source/src/exhibit-mount-excel.ts').replace("'./activity-model'",JSON.stringify(act))));
  const part={code:'45782',description:'Cabeza',quantity:2,source:'',imageURL:''},extra={...part,quantity:1};
