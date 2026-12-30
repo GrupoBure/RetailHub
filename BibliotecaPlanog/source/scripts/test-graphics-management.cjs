@@ -97,6 +97,14 @@ const route=(p,m,b,u=manager,h={})=>a.routesForTest(request(p,m,b,h),p.split('/'
  mocks.supa=oldSupa;mocks.setting=oldSetting;a.configureGraphicsTest(mocks);
  const importEnv={exports:{}};vm.createContext(importEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-import.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,importEnv);
  const {parseGraphicRows,prepareGraphicImport}=importEnv.exports;
+ const facesEnv={exports:{}};vm.createContext(facesEnv);vm.runInContext(ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/graphic-print-faces.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,facesEnv);
+ const {samePdfFaces,quotePrintFace,printNotes}=facesEnv.exports;
+ const flyerSpec=['Flyer','Papel',10,15,20,'Corte normal\n[retailhub:reverso=id:flyer]'],flyer={id:'id:flyer',name:'Flyer 12345.PDF',folder:'Flyers',revision:'r1',spec:flyerSpec,override:flyerSpec};
+ assert.equal(samePdfFaces(flyer),true);assert.equal(quotePrintFace(flyer).face,'Ambas caras');assert.equal(quotePrintFace(flyer).name,flyer.name);assert.equal(printNotes(flyer),'Corte normal');
+ assert.equal(samePdfFaces({...flyer,name:'Flyer.jpg'}),false);assert.equal(samePdfFaces({...flyer,id:'id:other'}),false);assert.equal(quotePrintFace({...flyer,spec:['Flyer','PVC',10,15,1,'con cinta doble cara']}).face,'Una cara');assert.equal(quotePrintFace({...flyer,id:'id:other'},{face:'Frente',name:'reverso.pdf'}).face,'Frente');
+ const flyerRows=parseGraphicRows([['Planograma','Código','Descripción','Cantidad','Indicaciones de impresión'],['P1','12345','Flyer','15','Nueva nota']],[flyer]);const flyerImport=prepareGraphicImport(flyerRows,[flyer])[0];assert.equal(flyerImport.spec[4],15);assert.ok(flyerImport.spec[5].endsWith('[retailhub:reverso=id:flyer]'));assert.equal(samePdfFaces({...flyer,spec:flyerImport.spec}),true);
+ console.log('PASS: PDF de doble cara en un solo archivo, exportación e importación conservan la referencia.');
+
  const sample=[{id:'id:a',name:'Ficha 12345.jpg',folder:'FT',revision:'r1',spec:['Old','PVC',20,10,7,'Old note'],override:['Old','PVC',20,10,7,'Old note']},{id:'id:b',name:'123456.jpg',folder:'FT',revision:'r1'}];
  const preview=parseGraphicRows([['Planograma','Código','Descripción','Cantidad'],['P1','12345','Nueva','1'],['P2','12345','Nueva','2'],['P3','99999','No existe','4']],sample);
  assert.equal(preview[0].match,'id:a');assert.equal(preview[2].match,'');const changes=prepareGraphicImport(preview,sample);assert.equal(changes.length,1);assert.equal(changes[0].spec[4],3);assert.equal(changes[0].spec[5],'Old note');assert.equal(changes[0].spec[6],'P1 · P2');assert.equal(changes[0].spec[1],'PVC');
