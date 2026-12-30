@@ -59,5 +59,23 @@ await check('complete and reopen with history, no deleting evidence plan',async(
  role='admin';assert.equal((await request('/'+saved.id,'DELETE',{revision:saved.revision,confirm_name:data.name})).status,409);
  assert.equal((await request('/'+saved.id,'PATCH',{revision:saved.revision,data:{...data,zones:[]}})).status,400);
 });
+await check('only admins approve without photos and attach evidence after completion, individually and in groups',async()=>{
+ role='admin';workers=[];supervisors=[];
+ const r=await request('','POST',{data:{...data,name:'Validación administrativa',zones:[...data.zones,{...data.zones[0],id:'zone-2',number:'2',x:.3}]}});
+ assert.equal(r.status,201);let rec=(await r.json()).record;
+ const one=(index,verb,body={})=>request('/'+rec.id+'/zone/zone-1/'+index+'/'+verb,'POST',{stageVersion:rec.data.zones[0].steps[index].length,...body});
+ const group=(index,verb,body={})=>request('/'+rec.id+'/group/'+index+'/'+verb,'POST',{targets:rec.data.zones.map(z=>({id:z.id,stageVersion:z.steps[index].length})),...body});
+ const apply=async(p)=>{const x=await p;assert.equal(x.status,200,JSON.stringify(await x.clone().json()));rec=(await x.json()).record;};
+ const ticket=async(index)=>{const x=await one(index,'upload');assert.equal(x.status,200,JSON.stringify(await x.clone().json()));return (await x.json()).ticket;};
+ role='reader';supervisors=[sid];assert.equal((await one(0,'approve')).status,409);assert.equal((await group(0,'approve')).status,409);
+ role='admin';assert.equal((await one(1,'approve')).status,409);await apply(group(0,'approve'));assert.deepEqual(rec.data.zones.map(z=>z.stage),[1,1]);assert.equal(rec.data.zones[0].steps[0][0].adminOverride,true);
+ await apply(group(1,'approve'));await apply(group(2,'approve'));assert.deepEqual(rec.data.zones.map(z=>z.stage),[3,3]);
+ role='reader';workers=[sid];supervisors=[sid];assert.equal((await one(0,'upload')).status,409);assert.equal((await one(0,'attach',{tickets:[]})).status,403);assert.equal((await group(0,'attach',{tickets:[]})).status,403);
+ role='admin';const p1=await ticket(0);await apply(one(0,'attach',{tickets:[p1]}));assert.equal(rec.data.zones[0].stage,3);assert.equal(m.stepStatus(rec.data.zones[0].steps[0]),'approved');assert.equal(m.stagePhotos(rec.data.zones[0].steps[0]).length,1);
+ const p2=await ticket(0);await apply(group(0,'attach',{tickets:[p2]}));assert.deepEqual(rec.data.zones.map(z=>z.stage),[3,3]);assert.deepEqual(rec.data.zones.map(z=>m.stagePhotos(z.steps[0]).length),[2,1]);
+ const p3=await ticket(0);await apply(one(0,'attach',{tickets:[p3]}));assert.equal((await one(0,'upload')).status,409);assert.equal((await one(0,'attach',{tickets:[p3]})).status,409);
+ const reopened=await one(0,'reopen',{note:'Revisar'});await apply(Promise.resolve(reopened));assert.equal(rec.data.zones[0].stage,0);assert.equal(m.stagePhotos(rec.data.zones[0].steps[0]).length,3);
+ workers=[];supervisors=[];
+});
 await check('historical plan untouched',async()=>{const id=crypto.randomUUID(),path=root+'/registros/'+id+'.json',legacy={...data,zones:[{...data.zones[0],stage:3}]},bytes=new TextEncoder().encode(JSON.stringify({data:legacy}));files.set(path,{bytes,meta:meta(path,bytes)});const r=await request('/'+id);assert.equal(r.status,200);const historical=(await r.json()).record;assert.equal(historical.data.workflow,undefined);assert.equal(historical.data.zones[0].stage,3);});
 console.log('Mounting model and '+checks+' API scenarios passed.');
