@@ -1411,14 +1411,14 @@ async function exhibitRoutes(r:Request,p:string[],user:any){
  throw new PortalError(404,'Ruta de exhibidores no disponible.');
 }
 
-export type MountEvent={kind:'submitted'|'approved'|'adjust'|'reopened';at:string;by:string;userId:string;note:string;photos?:string[]};
+export type MountEvent={kind:'submitted'|'approved'|'adjust'|'reopened'|'evidence_added';at:string;by:string;userId:string;note:string;photos?:string[];adminOverride?:true};
 export type MountStep=MountEvent[];
 export const MOUNT_WORKFLOW='evidence-v1';
 export const EVIDENCE_STAGES=['Armado','Planogramado','Etiquetado'];
 export const EVIDENCE_LABELS=['Sin avance','Armado validado','Planogramado validado','Etiquetado validado'];
-export function stepStatus(events:MountStep=[]){return events.at(-1)?.kind||'pending';}
+export function stepStatus(events:MountStep=[]):Exclude<MountEvent['kind'],'evidence_added'>|'pending'{for(let i=events.length-1;i>=0;i--){const kind=events[i].kind;if(kind!=='evidence_added')return kind;}return 'pending';}
 export function approvedStage(steps:MountStep[]=[]):0|1|2|3{let n=0;while(n<3&&stepStatus(steps[n])==='approved')n++;return n as 0|1|2|3;}
-export function stagePhotos(events:MountStep=[]){return [...events].reverse().find(e=>e.kind==='submitted')?.photos||[];}
+export function stagePhotos(events:MountStep=[]){let photos:string[]=[];for(const e of events){if(e.kind==='submitted')photos=[...(e.photos||[])];else if(e.kind==='evidence_added')photos.push(...(e.photos||[]));}return photos;}
 export type MountZone={id:string;number:string;family:string;x:number;y:number;w:number;h:number;stage:0|1|2|3;note:string;steps?:MountStep[]};
 export type MountData={name:string;image:string;original:string;zones:MountZone[];workflow?:typeof MOUNT_WORKFLOW};
 export type MountRecord={id:string;revision:string;updatedAt:string;data:MountData};
@@ -1435,7 +1435,7 @@ export function validateMount(value:unknown):MountData{
  if(v.workflow===MOUNT_WORKFLOW){
   for(let i=0;i<zones.length;i++){
    const raw=v.zones[i].steps??[[],[],[]];if(!Array.isArray(raw)||raw.length!==3)fail();
-   const steps=raw.map(events=>{if(!Array.isArray(events)||events.length>500)fail();return events.map(e=>{if(!e||!['submitted','approved','adjust','reopened'].includes(e.kind)||!text(e.at,40)||!text(e.by,100)||!text(e.userId,60)||!text(e.note,1500))fail();if(e.kind==='submitted'&&(!Array.isArray(e.photos)||e.photos.length<1||e.photos.length>3||new Set(e.photos).size!==e.photos.length||!e.photos.every(x=>/^[a-f0-9-]{36}\.jpg$/.test(x))))fail();return {kind:e.kind,at:e.at,by:e.by,userId:e.userId,note:e.note,...(e.kind==='submitted'?{photos:e.photos}: {})};});});
+   const steps=raw.map(events=>{if(!Array.isArray(events)||events.length>500)fail();return events.map(e=>{if(!e||!['submitted','approved','adjust','reopened','evidence_added'].includes(e.kind)||!text(e.at,40)||!text(e.by,100)||!text(e.userId,60)||!text(e.note,1500))fail();if((e.kind==='submitted'||e.kind==='evidence_added')&&(!Array.isArray(e.photos)||e.photos.length<1||e.photos.length>3||new Set(e.photos).size!==e.photos.length||!e.photos.every(x=>/^[a-f0-9-]{36}\.jpg$/.test(x))))fail();return {kind:e.kind,at:e.at,by:e.by,userId:e.userId,note:e.note,...((e.kind==='submitted'||e.kind==='evidence_added')?{photos:e.photos}: {}),...(e.kind==='approved'&&e.adminOverride===true?{adminOverride:true as const}:{})};});});
    Object.assign(zones[i],{steps,stage:approvedStage(steps)});
   }
  }
@@ -1545,7 +1545,8 @@ async function mountingRoutes(r:Request,p:string[],user:any){
  const rec=await mountRead(root,p[1]);
  if(groupRoute){
   if(method!=='POST'||rec.data.workflow!==MOUNT_WORKFLOW)throw new PortalError(409,'Este plano no admite acciones grupales.');
-  const index=Number(p[3]),action=p[4],worker=action==='submit',reopen=action==='reopen',supervisor=action==='approve'||action==='adjust'||reopen;
+  const index=Number(p[3]),action=p[4],admin=user.app_metadata.role==='admin',attaching=action==='attach',worker=action==='submit'||attaching,reopen=action==='reopen',supervisor=action==='approve'||action==='adjust'||reopen;
+  if(attaching&&!admin)throw new PortalError(403,'Solo administradores pueden agregar evidencia a etapas validadas.');
   if(!Number.isInteger(index)||index<0||index>2||String(index)!==p[3]||!worker&&!supervisor)throw new PortalError(404,'Acción grupal no disponible.');
   if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
   const b=await bodyJSON(r,150000),note=typeof b.note==='string'?b.note.trim():'';
@@ -1555,16 +1556,16 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   for(const t of b.targets){
    if(!t||typeof t.id!=='string'||seen.has(t.id)||!Number.isSafeInteger(t.stageVersion))throw new PortalError(400,'La selección tiene góndolas duplicadas o no válidas.');
    seen.add(t.id);const zone=rec.data.zones.find(z=>z.id===t.id),events=zone?.steps?.[index];
-   if(!zone||!events||(!reopen&&zone.stage!==index)||events.length!==t.stageVersion)throw new PortalError(409,'Una góndola cambió de etapa o historial. Actualiza la selección antes de continuar.');
+   if(!zone||!events||(!reopen&&!attaching&&zone.stage!==index)||events.length!==t.stageVersion)throw new PortalError(409,'Una góndola cambió de etapa o historial. Actualiza la selección antes de continuar.');
    if(reopen&&(!Array.isArray(t.stepVersions)||t.stepVersions.length!==3||zone.steps!.some((es,i)=>es.length!==t.stepVersions[i])))throw new PortalError(409,'Una etapa posterior cambió. Actualiza la selección antes de reabrir.');
    const status=stepStatus(events);
-   if(worker?!['pending','adjust','reopened'].includes(status):reopen?status!=='approved':status!=='submitted')throw new PortalError(409,'La góndola '+zone.number+' no está disponible para esta acción.');
+   if(attaching?status!=='approved'||stagePhotos(events).length>=3:worker?!['pending','adjust','reopened'].includes(status):reopen?status!=='approved':status!=='submitted'&&!(admin&&action==='approve'&&['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'La góndola '+zone.number+' no está disponible para esta acción.');
    if(events.length>=500||reopen&&zone.steps!.slice(index).some(es=>es.length>=500))throw new PortalError(413,'Una de las góndolas alcanzó su límite de historial.');
    targets.push({zone,events});
   }
   const photos:string[]=[];
   if(worker){
-   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3)throw new PortalError(400,'Carga de una a tres fotos para el grupo.');
+   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3||attaching&&targets.some(t=>stagePhotos(t.events).length+b.tickets.length>3))throw new PortalError(400,'Carga de una a tres fotos sin superar tres por etapa y góndola.');
    const used=new Set(rec.data.zones.flatMap(z=>z.steps?.flatMap(es=>es.flatMap(e=>e.photos??[]))??[]));
    const anchor=targets[0];
    for(const ticket of b.tickets){
@@ -1577,9 +1578,9 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   // Store the same immutable photo names in each independent history. One revision-guarded write applies the entire group.
   const event={at:new Date().toISOString(),by:String(safeUser(user).name||user.id).slice(0,100),userId:user.id,note};
   for(const {zone,events} of targets){
-   if(worker)events.push({...event,kind:'submitted',photos:[...photos]});
+   if(worker)events.push({...event,kind:attaching?'evidence_added':'submitted',photos:[...photos]});
    else if(reopen){for(let i=index;i<3;i++)if(zone.steps![i].length)zone.steps![i].push({...event,kind:'reopened',note:i===index?note:'Reapertura por corrección de una etapa anterior: '+note.slice(0,1400)});}
-   else events.push({...event,kind:action==='approve'?'approved':'adjust'});
+   else events.push({...event,kind:action==='approve'?'approved':'adjust',...(action==='approve'&&admin&&stepStatus(events)!=='submitted'?{adminOverride:true as const}:{})});
    zone.stage=approvedStage(zone.steps!);
   }
   const bytes=new TextEncoder().encode(JSON.stringify({data:rec.data}));if(bytes.length>8000000)throw new PortalError(413,'El historial del plano alcanzó su límite.');
@@ -1592,12 +1593,14 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   const steps=zone.steps!,events=steps[index],status=stepStatus(events),action=p[5],active=index===zone.stage;
   if(method==='GET'&&action==='photo'&&p.length===7){const photo=p[6];if(!events.some(e=>e.photos?.includes(photo)))throw new PortalError(404,'Evidencia no disponible.');return json({url:await dropboxDelivery(root+'/archivos/'+photo)});}
   if(method!=='POST'||p.length!==6)throw new PortalError(404,'Acción no disponible.');
-  const worker=action==='upload'||action==='submit',supervisor=['approve','adjust','reopen'].includes(action);
+  const admin=user.app_metadata.role==='admin',attaching=action==='attach',worker=action==='upload'||action==='submit'||attaching,supervisor=['approve','adjust','reopen'].includes(action);
+  if(attaching&&!admin)throw new PortalError(403,'Solo administradores pueden agregar evidencia a etapas validadas.');
   if(!worker&&!supervisor)throw new PortalError(404,'Acción no disponible.');
   if(!mountAllowed(user,store.id,supervisor))throw new PortalError(403,'No tienes este permiso de montaje para la tienda.');
   const binaryUpload=action==='upload'&&(r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase()==='image/jpeg';
   const b=binaryUpload?{stageVersion:query.has('stageVersion')?Number(query.get('stageVersion')):-1}:await bodyJSON(r,20000);if(b.stageVersion!==events.length)throw new PortalError(409,'El plano cambió. Actualiza y vuelve a intentar.');
-  if(worker&&(!active||!['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'Esta etapa no está disponible para cargar evidencia.');
+  const late=admin&&status==='approved'&&stagePhotos(events).length<3;
+  if(worker&&(attaching?!late:action==='upload'&&late?false:!active||!['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'Esta etapa no está disponible para cargar evidencia.');
   if(action==='upload'){
    const photo=crypto.randomUUID()+'.jpg',path=root+'/archivos/'+photo;
    // JPEGs are streamed through the authenticated function to Dropbox; no Supabase Storage or database copy.
@@ -1616,20 +1619,20 @@ async function mountingRoutes(r:Request,p:string[],user:any){
   }
   const note=typeof b.note==='string'?b.note.trim():'';if(note.length>1500||(['adjust','reopen'].includes(action)&&!note))throw new PortalError(400,'Escribe una nota de corrección o reapertura (máximo 1500 caracteres).');
   const event={at:new Date().toISOString(),by:String(safeUser(user).name||user.id).slice(0,100),userId:user.id,note};
-  if(action==='submit'){
-   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3)throw new PortalError(400,'Carga de una a tres fotos.');
+  if(action==='submit'||attaching){
+   if(!Array.isArray(b.tickets)||b.tickets.length<1||b.tickets.length>3||attaching&&stagePhotos(events).length+b.tickets.length>3)throw new PortalError(400,'Carga de una a tres fotos sin superar tres por etapa.');
    const photos:string[]=[];
    for(const ticket of b.tickets){let v:any;try{v=JSON.parse(await encrypted(ticket,true));}catch{throw new PortalError(400,'Evidencia no válida.');}
     if(v.purpose!=='mount-evidence'||v.user!==user.id||v.store!==store.id||v.plan!==rec.id||v.zone!==zone.id||v.index!==index||v.stageVersion!==events.length||v.exp<Date.now()||!/^([a-f0-9-]{36})\.jpg$/.test(v.photo)||photos.includes(v.photo)||steps.some(es=>es.some(e=>e.photos?.includes(v.photo))))throw new PortalError(400,'La evidencia no pertenece a esta etapa o ya se utilizó.');
     const meta=await dbx('files/get_metadata',{path:root+'/archivos/'+v.photo}).catch(e=>{if(e instanceof DropboxNotFound)throw new PortalError(409,'Dropbox no confirmó la foto. Actualiza la página y vuelve a enviar la evidencia.');throw e;});if(meta['.tag']!=='file'||meta.size<1||meta.size>10000000)throw new PortalError(400,'La foto no existe o supera 10 MB.');photos.push(v.photo);
    }
-   events.push({...event,kind:'submitted',photos});
+   events.push({...event,kind:attaching?'evidence_added':'submitted',photos});
   }else if(action==='reopen'){
    if(status!=='approved')throw new PortalError(409,'Solo se puede reabrir una etapa aprobada.');
    for(let i=index;i<3;i++)if(steps[i].length)steps[i].push({...event,kind:'reopened',note:i===index?note:'Reapertura por corrección de una etapa anterior: '+note.slice(0,1400)});
   }else{
-   if(!active||status!=='submitted')throw new PortalError(409,'Primero se necesita evidencia pendiente de validación.');
-   events.push({...event,kind:action==='approve'?'approved':'adjust'});
+   if(!active||status!=='submitted'&&!(admin&&action==='approve'&&['pending','adjust','reopened'].includes(status)))throw new PortalError(409,'Primero se necesita evidencia pendiente de validación.');
+   events.push({...event,kind:action==='approve'?'approved':'adjust',...(action==='approve'&&admin&&status!=='submitted'?{adminOverride:true as const}:{})});
   }
   zone.stage=approvedStage(steps);
   if(steps.some(es=>es.length>500))throw new PortalError(413,'La etapa alcanzó su límite de historial.');const bytes=new TextEncoder().encode(JSON.stringify({data:rec.data}));if(bytes.length>8000000)throw new PortalError(413,'El historial del plano alcanzó su límite.');
